@@ -230,6 +230,7 @@ void init_main()
 
 #ifdef BB10_BUILD
 #include <signal.h>
+#include <unistd.h>
 #include <sys/stat.h>
 /* GBA10: always-on start-up log in misc/gbaemu/gba10_log.txt (owner cannot debug on device) */
 static void gba10_crash(int sig)
@@ -266,7 +267,18 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.2");
+  GTRACE("start 0.3");
+  /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
+     say so on screen instead of quitting silently */
+  if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)
+  {
+      bps_initialize();
+      bbShowAlert("GBA10: chưa có quyền truy cập tệp",
+              "GBA10 cần quyền Tệp chia sẻ (Shared Files) để đọc BIOS và game.\n\n"
+              "Vào Cài đặt > Bảo mật và Quyền riêng tư > Quyền ứng dụng > GBA10, bật Tệp chia sẻ rồi mở lại app.");
+      bps_shutdown();
+      exit(0);
+  }
 #endif
   loadConfiguration();
   GTRACE("config loaded");
@@ -307,8 +319,8 @@ int main(int argc, char *argv[])
   if (ret != 0)
   {
       bbShowAlert(
-              "GBA Bios Not Found",
-              "gpsp_bb requires a Gameboy Advance BIOS image to run. Make sure copy gba_bios.bin to /misc/roms/gba");
+              "GBA10: không tìm thấy BIOS",
+              "Chép file gba_bios.bin vào thư mục misc/roms/gba trong bộ nhớ máy (hoặc misc/roms/gba trên thẻ nhớ) rồi mở lại app.");
 
       quit();
   }

@@ -143,7 +143,7 @@ void UpdateRomList(char *filename)
 
 		if (dialog)
 		{
-			dialog->showAlert("gpsp_bb Error Report", "ERROR: You do not have any ROMS! Add GBA BIOS & ROMS to:\"misc/roms/gba\"");
+			dialog->showAlert("GBA10: chưa có game", "Chép các file game .gba (hoặc .zip) vào thư mục misc/roms/gba rồi mở lại app.");
 			delete dialog;
 		}
 
@@ -175,7 +175,7 @@ void UpdateRomList(char *filename)
 
 		if (dialog)
 		{
-			gameIndex = dialog->showPopuplistDialog(list, sortedRomList.size(), "gpsp_bb [v" GBA_VERSION "]  ROM Selector");
+			gameIndex = dialog->showPopuplistDialog(list, sortedRomList.size(), "GBA10 - chọn game");
 			delete dialog;
 
 			if (gameIndex >= 0)
