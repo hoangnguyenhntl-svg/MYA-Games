@@ -286,7 +286,7 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.8 (main)");
+  GTRACE("start 0.9 (main)");
   /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
      say so on screen instead of quitting silently */
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)

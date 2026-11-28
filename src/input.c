@@ -924,7 +924,8 @@ u32 update_input()
 
           return ret_val;
         }
-        else if(event.key.keysym.sym == SDLK_F5)
+        /* GBA10: the Q20 has no F-keys -> Z = quick save, X = quick load */
+        else if(event.key.keysym.sym == SDLK_F5 || event.key.keysym.sym == SDLK_z)
         {
         	char current_savestate_filename[512];
         	u16 *current_screen = copy_screen();
@@ -932,17 +933,17 @@ u32 update_input()
         	save_state(current_savestate_filename, current_screen);
         	free(current_screen);
 #ifdef BB10_BUILD
-        	bbShowNotification("Game State Saved!");
+        	bbShowNotification("Đã lưu nhanh (Z)");
 #endif
         }
-        else if(event.key.keysym.sym == SDLK_F7)
+        else if(event.key.keysym.sym == SDLK_F7 || event.key.keysym.sym == SDLK_x)
         {
         	char current_savestate_filename[512];
         	get_savestate_filename_noshot(savestate_slot, current_savestate_filename);
         	load_state(current_savestate_filename);
 //        	debug_on();
 #ifdef BB10_BUILD
-        	bbShowNotification("Game State Loaded!");
+        	bbShowNotification("Đã tải lại bản lưu nhanh (X)");
 #endif
         	return 1;
         }
