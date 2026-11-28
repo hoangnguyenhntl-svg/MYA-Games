@@ -77,10 +77,15 @@ void bbDialog::showAlert(const char *title, const char *content)
 
 int bbDialog::showPopuplistDialog(const char **list, int listCount, const char *title)
 {
+	/* GBA10: on the Q20 (10.3) dialog_event_get_popuplist_selected_indices() failed (log: err 260)
+	   and the selection was lost. Now: the first item is preselected, only DIALOG_RESPONSE
+	   events are handled, and if the indices cannot be read the preselected item is used.
+	   Returns the index, -2 when cancelled, -1 on error. */
 	const char*  cancel_button_context = "Canceled";
 	const char*  okay_button_context   = "Okay";
 	const char*  label;
 	int          index = -1;
+	int          presel[1] = { 0 };
 
 	if (list && (listCount > 0) )
 	{
@@ -92,6 +97,8 @@ int bbDialog::showPopuplistDialog(const char **list, int listCount, const char *
 		CHECKR( dialog_add_button(mDialog, DIALOG_OK_LABEL,     true, okay_button_context,   true) );
 
 		CHECKR( dialog_set_popuplist_multiselect(mDialog, false) );
+		if (dialog_set_popuplist_selected_indices(mDialog, presel, 1) != BPS_SUCCESS)
+			SLOG("popuplist: preselect failed");
 
 		CHECKR( dialog_show(mDialog) );
 
@@ -101,35 +108,51 @@ int bbDialog::showPopuplistDialog(const char **list, int listCount, const char *
 
 			bps_get_event(&event, -1);
 
-			if (event)
+			if (event && bps_event_get_domain(event) == dialog_get_domain())
 			{
-				if (bps_event_get_domain(event) == dialog_get_domain())
+				int code = bps_event_get_code(event);
+				if (code != DIALOG_RESPONSE)
 				{
-					int *response[1];
-					int num;
-
-					label = dialog_event_get_selected_label(event);
-
-					if(strcmp(label, DIALOG_OK_LABEL) == 0)
-					{
-						CHECKR( dialog_event_get_popuplist_selected_indices(event, (int**)response, &num) );
-						if(num != 0)
-						{
-							//*response[0] is the index that was selected
-							index = *response[0];
-						}
-						bps_free(response[0]);
-					}
-
-					break;
+					SLOG("popuplist: dialog event code %d ignored", code);
+					continue;
 				}
+
+				label = dialog_event_get_selected_label(event);
+				int button = dialog_event_get_selected_index(event);
+				const char *ctx = (const char *)dialog_event_get_selected_context(event);
+				SLOG("popuplist: response label='%s' button=%d ctx='%s'", label ? label : "(null)", button, ctx ? ctx : "(null)");
+
+				bool ok = (label && strcmp(label, DIALOG_OK_LABEL) == 0) || (ctx && strcmp(ctx, okay_button_context) == 0);
+				bool cancel = (label && strcmp(label, DIALOG_CANCEL_LABEL) == 0) || (ctx && strcmp(ctx, cancel_button_context) == 0);
+
+				if (ok || !cancel)
+				{
+					int *indices = 0;
+					int num = 0;
+					if (dialog_event_get_popuplist_selected_indices(event, &indices, &num) == BPS_SUCCESS && num > 0 && indices)
+					{
+						index = indices[0];
+						SLOG("popuplist: selected index %d", index);
+					}
+					else
+					{
+						index = presel[0];
+						SLOG("popuplist: indices unavailable (errno %d), using preselected %d", errno, index);
+					}
+					if (indices) bps_free(indices);
+				}
+				else
+				{
+					index = -2;
+				}
+
+				break;
 			}
 		}
 	}
 
 	return index;
 }
-
 
 void bbDialog::showNotification(const char *content)
 {

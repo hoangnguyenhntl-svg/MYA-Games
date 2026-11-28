@@ -275,7 +275,7 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.4 (main)");
+  GTRACE("start 0.5 (main)");
   /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
      say so on screen instead of quitting silently */
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)
@@ -353,6 +353,13 @@ int main(int argc, char *argv[])
   loadRomDialog(load_filename);
 
   SLOG("rom selected: '%s'", load_filename);
+  if ( !load_filename[0] )
+  {
+      /* GBA10: cancelled or nothing chosen - leave cleanly (0.4 crashed running with no game) */
+      GTRACE("no game selected, exit");
+      quit();
+      exit(0);
+  }
   if ( load_filename[0] )
   {
 	  if(load_gamepak(load_filename) == -1)

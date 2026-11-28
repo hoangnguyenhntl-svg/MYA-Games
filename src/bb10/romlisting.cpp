@@ -185,7 +185,7 @@ void UpdateRomList(char *filename)
 			}
 			else
 			{
-				SLOG("Bad selection index from Popup List Dialog");
+				SLOG("No ROM selected (%d)", gameIndex);
 			}
 		}
 		else
