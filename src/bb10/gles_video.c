@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <memory.h>
 #include "SDL.h"
+#include "../logging.h"
 
 static uint32_t frame_width = 0;
 static uint32_t frame_height = 0;

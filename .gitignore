@@ -1,0 +1,6 @@
+build/
+Device-Release/
+*.bar
+gba_bios.bin
+*.gba
+build.log

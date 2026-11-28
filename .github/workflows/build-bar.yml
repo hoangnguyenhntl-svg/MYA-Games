@@ -1,0 +1,93 @@
+name: Build BAR (BB10 NDK 10.3.1)
+
+# Same pipeline as ONYX Music / Zalo10: the BB10 toolchain is downloaded on a GitHub Windows
+# runner and the unsigned .bar is uploaded as the run's artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      BBNDK: C:\bbndk
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          path: GBA10
+
+      - name: Cache BB10 Native SDK
+        id: sdkcache
+        uses: actions/cache@v4
+        with:
+          path: C:\bbndk
+          key: bbndk-win32-10.3.1.995-v1
+
+      - name: Download BB10 Native SDK from archive.org (bbdevtools)
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $files = [ordered]@{
+            'bbndk.win32.tools.10.3.1.12.zip'      = 'dbaa70183be61f06b418702a9ffbbb8e'
+            'bbndk.win32.libraries.10.3.1.995.zip' = '53d09d60a27b4c13edc464b5bd8f72b7'
+            'bbndk.win32.qconfigmk.10.3.1.995.zip' = '9eb2917691dbbc1bbe1383cf4c885e2b'
+          }
+          New-Item -ItemType Directory -Force C:\sdkdl, $env:BBNDK | Out-Null
+          foreach ($f in $files.Keys) {
+            $out = "C:\sdkdl\$f"
+            curl.exe -L --retry 5 --retry-delay 10 -sS -o $out "https://archive.org/download/bbdevtools/$f"
+            $md5 = (Get-FileHash $out -Algorithm MD5).Hash.ToLower()
+            if ($md5 -ne $files[$f]) { throw "MD5 mismatch for $f ($md5)" }
+            7z x $out "-o$env:BBNDK" -y | Out-Null
+            Remove-Item $out
+          }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Exclude SDK folder from Defender scanning
+        shell: pwsh
+        continue-on-error: true
+        run: Add-MpPreference -ExclusionPath $env:BBNDK, $env:GITHUB_WORKSPACE
+
+      - name: Build (Device-Release)
+        shell: bash
+        run: |
+          export QNX_TARGET=C:/bbndk/target_10_3_1_995/qnx6
+          export QNX_HOST=C:/bbndk/host_10_3_1_12/win32/x86
+          export PATH="/c/bbndk/host_10_3_1_12/win32/x86/usr/bin:$PATH"
+          cd GBA10
+          set -o pipefail
+          make Device-Release -j4 -k 2>&1 | tee ../build.log | tail -n 150
+
+      - name: Package unsigned BAR
+        shell: cmd
+        run: |
+          set QNX_TARGET=C:/bbndk/target_10_3_1_995/qnx6
+          set QNX_HOST=C:/bbndk/host_10_3_1_12/win32/x86
+          set PATH=C:\bbndk\host_10_3_1_12\win32\x86\usr\bin;%PATH%
+          cd GBA10
+          call blackberry-nativepackager -package ..\GBA10.bar -configuration Device-Release bar-descriptor.xml
+
+      - name: Upload BAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: GBA10-bar
+          path: GBA10.bar
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
