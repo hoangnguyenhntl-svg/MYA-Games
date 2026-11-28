@@ -357,6 +357,10 @@ void gpsp_setFullScreen(void)
     int flags = SDL_ANYFORMAT | SDL_FULLSCREEN | SDL_OPENGL | SDL_RESIZABLE;
 
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    /* GBA10: gles_video.c draws with GLES2 shaders, but BlackBerry's SDL creates a GLES1
+       context unless asked for 2 (sound but black screen on the Q20) */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     flags |= SDL_OPENGL | SDL_RESIZABLE;
 
 #ifdef GBA_USE_RGBA8888
@@ -379,6 +383,10 @@ void gpsp_setNormalAspectRatio(void)
     int flags = SDL_ANYFORMAT | SDL_OPENGL | SDL_RESIZABLE;
 
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    /* GBA10: gles_video.c draws with GLES2 shaders, but BlackBerry's SDL creates a GLES1
+       context unless asked for 2 (sound but black screen on the Q20) */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     flags |= SDL_OPENGL | SDL_RESIZABLE;
 
 #ifdef GBA_USE_RGBA8888

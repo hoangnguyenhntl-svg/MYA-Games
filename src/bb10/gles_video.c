@@ -239,6 +239,7 @@ static void gles2_create()
 	    texFilter      = GL_LINEAR;
 	}
 #endif
+	SLOG("gles2: GL_VERSION='%s' renderer='%s' program=%u filter=%d", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER), shader.program, filterType);
 	if(shader.program)
 	{
 		glUseProgram(shader.program);
@@ -309,6 +310,10 @@ static void gles2_Draw( uint16_t *pixels)
 	glVertexAttribPointer(shader.a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), texCoords);
 
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	{
+		static int logged = 0;
+		if (logged < 3) { GLenum e = glGetError(); GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp); SLOG("gles2: frame %d %ux%u glError=0x%x viewport=%d,%d %dx%d", logged, frame_width, frame_height, e, vp[0], vp[1], vp[2], vp[3]); logged++; }
+	}
 }
 
 
