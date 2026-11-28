@@ -228,6 +228,31 @@ void init_main()
   flush_translation_cache_bios();
 }
 
+#ifdef BB10_BUILD
+#include <signal.h>
+#include <sys/stat.h>
+/* GBA10: always-on start-up log in misc/gbaemu/gba10_log.txt (owner cannot debug on device) */
+static void gba10_crash(int sig)
+{
+  if (fLog) { fprintf(fLog, "[GBA10] CRASH signal %d\n", sig); fflush(fLog); }
+  signal(sig, SIG_DFL);
+  raise(sig);
+}
+static void gba10_log_open(void)
+{
+  mkdir("/accounts/1000/shared/misc/gbaemu", 0777);
+  fLog = fopen("/accounts/1000/shared/misc/gbaemu/gba10_log.txt", "w");
+  if (fLog) setvbuf(fLog, NULL, _IONBF, 0);
+  signal(SIGSEGV, gba10_crash);
+  signal(SIGBUS, gba10_crash);
+  signal(SIGILL, gba10_crash);
+  signal(SIGABRT, gba10_crash);
+  signal(SIGFPE, gba10_crash);
+}
+#define GTRACE(msg) do { if (fLog) { fprintf(fLog, "[GBA10] %s\n", msg); fflush(fLog); } } while (0)
+#else
+#define GTRACE(msg)
+#endif
 int main(int argc, char *argv[])
 {
   char bios_filename[512];
@@ -239,7 +264,12 @@ int main(int argc, char *argv[])
   sceKernelEnableSubIntr(PSP_VBLANK_INT, 0);
 #endif
 
+#ifdef BB10_BUILD
+  gba10_log_open();
+  GTRACE("start 0.2");
+#endif
   loadConfiguration();
+  GTRACE("config loaded");
 
   init_gamepak_buffer();
 
@@ -254,13 +284,16 @@ int main(int argc, char *argv[])
 #endif
 
 #ifndef PC_BUILD
+  GTRACE("plat_init...");
   gpsp_plat_init();
+  GTRACE("plat_init ok");
 #endif
 
 
   gamepak_filename[0] = 0;
 
   init_video();
+  GTRACE("video ok");
 
   sprintf(bios_filename, "%s" PATH_SEPARATOR "%s", "/accounts/1000/shared/misc/roms/gba", "gba_bios.bin");
   ret = load_bios(bios_filename);
@@ -270,6 +303,7 @@ int main(int argc, char *argv[])
 	  ret = load_bios(bios_filename);
   }
 
+  GTRACE(ret == 0 ? "bios loaded" : "bios NOT found");
   if (ret != 0)
   {
       bbShowAlert(
@@ -285,8 +319,11 @@ int main(int argc, char *argv[])
   }
 
   init_main();
+  GTRACE("init_main ok");
   init_sound(1);
+  GTRACE("sound ok");
   init_input();
+  GTRACE("input ok, rom dialog");
 
 #ifdef BB10_BUILD
 
@@ -295,6 +332,7 @@ int main(int argc, char *argv[])
   // Show BB10 dialog for ROM file selection
   loadRomDialog(load_filename);
 
+  SLOG("rom selected: '%s'", load_filename);
   if ( load_filename[0] )
   {
 	  if(load_gamepak(load_filename) == -1)
@@ -309,6 +347,7 @@ int main(int argc, char *argv[])
 
 	  init_cpu();
 	  init_memory();
+	  GTRACE("game started");
   }
 
 #else

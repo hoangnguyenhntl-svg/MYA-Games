@@ -101,7 +101,7 @@ void sdlReadPreferences(FILE *f)
             gamepad_config_map[KEY_BUTTON_SELECT] = sdlFromHex(value);
         } else if(!strcmp(key, "logToFile")) {
             int flag = sdlFromDec(value);
-            if (flag) {
+            if (flag && !fLog) {
                 fLog = fopen("/accounts/1000/shared/misc/gbaemu/gpsplog", "w+");
             }
         } else if(!strcmp(key, "filterType")) {

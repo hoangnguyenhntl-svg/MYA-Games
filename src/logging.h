@@ -26,7 +26,7 @@ extern FILE *fLog;
 #undef SLOG
 #define SLOG(fmt, ...)   \
     if (fLog) {            \
-       fprintf(fLog, "[%s][%s:%d]:"fmt"\n", __FILE__, __FUNCTION__, __LINE__, ##__VA_ARGS__);  \
+       fprintf(fLog, "[%s][%s:%d]:"fmt"\n", __FILE__, __FUNCTION__, __LINE__, ##__VA_ARGS__); fflush(fLog); \
     }
 
 /*

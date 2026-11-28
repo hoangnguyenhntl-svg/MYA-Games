@@ -30,6 +30,7 @@
 #include <SDL.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <errno.h>
 #include "../logging.h"
 
 // <--------------------- All Memory block declaration ------------------>
@@ -179,10 +180,15 @@ static shmNode_t *gba_createSharedMem(const char *memName, void *memAddr, int me
 
     /* Set the memory object's size */
     if( ftruncate( fd, memSize ) == -1 ) {
+        SLOG("ftruncate %s failed errno=%d", memName, errno);
         return NULL;
     }
 
 	memPtr = (u8 *)mmap64(memAddr, memSize, PROT_READ|PROT_WRITE|PROT_EXEC, MAP_SHARED, fd, 0);
+	if (memPtr == MAP_FAILED) {
+		SLOG("****** mmap %s (exec) failed errno=%d", memName, errno);
+		return NULL;
+	}
 	if(memPtr != memAddr) {
 		SLOG("****** Failed to allocate exact Shared memory for %s", memName);
 		SLOG("****** Request size=0x%X, addr:0x%X, got:0x%X", memSize, (int)memAddr, (int)memPtr);
@@ -396,6 +402,7 @@ void gpsp_plat_init(void)
 
 	bps_initialize();
 	dialog_request_events(0);
+	SLOG("plat: bps ok, mapping memory");
 
 	if(0 == gba_memory_virtual_mapping()) {
 		SLOG("Virtual memory mapping fail, quiting");
@@ -403,6 +410,7 @@ void gpsp_plat_init(void)
 		exit(1);
 	}
 
+	SLOG("plat: memory mapped, SDL_Init");
 	ret = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_NOPARACHUTE );
 	if (ret != 0) {
 		SLOG( "SDL_Init failed: %s\n", SDL_GetError());
@@ -410,10 +418,13 @@ void gpsp_plat_init(void)
 		exit(1);
 	}
 
+	SLOG("plat: SDL_Init ok, set video mode");
 	gpsp_setNormalAspectRatio();
+	SLOG("plat: video mode ok");
 
 	SDL_ShowCursor(0);
 	fb_set_mode(240, 160, 0, 0, 0, 0);
+	SLOG("plat: GL video ok");
 	screen_scale = fullscreen;
 }
 
