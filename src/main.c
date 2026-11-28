@@ -239,6 +239,14 @@ static void gba10_crash(int sig)
   signal(sig, SIG_DFL);
   raise(sig);
 }
+/* earliest possible trace: runs before main() and before any other static init of ours */
+__attribute__((constructor(101))) static void gba10_probe(void)
+{
+  FILE *p;
+  mkdir("/accounts/1000/shared/misc/gbaemu", 0777);
+  p = fopen("/accounts/1000/shared/misc/gbaemu/gba10_probe.txt", "w");
+  if (p) { fprintf(p, "GBA10 process started (constructor)\n"); fclose(p); }
+}
 static void gba10_log_open(void)
 {
   mkdir("/accounts/1000/shared/misc/gbaemu", 0777);
@@ -267,7 +275,7 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.3");
+  GTRACE("start 0.4 (main)");
   /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
      say so on screen instead of quitting silently */
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)

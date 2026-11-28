@@ -2,13 +2,16 @@
 # Builds the BlackBerry SDL 1.2 port (vendor/SDL, "emulate" branch) and TouchControlOverlay
 # (vendor/TCO) as static archives and links them into a single executable, so the BAR needs
 # no extra shared libraries. Usage (QNX env set): make Device-Release
+# Linked -nopie (fixed-address EXEC): gpSP's hand-written ARM stubs use absolute addresses (would be
+# text relocations in a PIE) and its dynarec branches from the translation cache at 0x08400000
+# straight into the executable, which must therefore sit at a known, nearby address.
 
 QCC      = qcc -Vgcc_ntoarmv7le
 QXX      = qcc -Vgcc_ntoarmv7le -lang-c++
 OUT      = Device-Release
 OBJ      = build
 
-COMMON   = -O2 -fno-strict-aliasing -D__PLAYBOOK__ -D__QNXNTO__ -D_FORTIFY_SOURCE=2
+COMMON   = -O2 -fPIC -fno-strict-aliasing -D__PLAYBOOK__ -D__QNXNTO__ -D_FORTIFY_SOURCE=2
 SDL_INC  = -Ivendor/SDL/include
 TCO_INC  = -Ivendor/TCO/public -Ivendor/TCO/inc
 
@@ -40,7 +43,7 @@ Device-Release: $(OUT)/gpsp
 
 $(OUT)/gpsp: $(GP_OBJ) $(OBJ)/libSDL12.a $(OBJ)/libTCO.a
 	@mkdir -p $(OUT)
-	$(QXX) -o $@ $(GP_OBJ) $(OBJ)/libSDL12.a $(OBJ)/libTCO.a $(LIBS)
+	$(QXX) -nopie -Wl,-z,relro -Wl,-z,now -o $@ $(GP_OBJ) $(OBJ)/libSDL12.a $(OBJ)/libTCO.a $(LIBS)
 
 $(OBJ)/libSDL12.a: $(SDL_OBJ)
 	ntoarmv7-ar rcs $@ $^
