@@ -11,7 +11,7 @@ QXX      = qcc -Vgcc_ntoarmv7le -lang-c++
 OUT      = Device-Release
 OBJ      = build
 
-COMMON   = -O2 -fPIC -fno-strict-aliasing -D__PLAYBOOK__ -D__QNXNTO__ -D_FORTIFY_SOURCE=2
+COMMON   = -O2 -fno-strict-aliasing -D__PLAYBOOK__ -D__QNXNTO__ -D_FORTIFY_SOURCE=2
 SDL_INC  = -Ivendor/SDL/include
 TCO_INC  = -Ivendor/TCO/public -Ivendor/TCO/inc
 
@@ -33,7 +33,9 @@ GP_S     = src/arm/arm_stub.S src/arm/video_blend.S
 GP_CPP   = src/bb10/bbDialog.cpp src/bb10/bbHelper.cpp src/bb10/romlisting.cpp
 GP_OBJ   = $(patsubst src/%.c,$(OBJ)/gp/%.o,$(GP_C)) $(patsubst src/%.S,$(OBJ)/gp/%.o,$(GP_S)) \
            $(patsubst src/%.cpp,$(OBJ)/gp/%.o,$(GP_CPP))
-GP_CFLAGS = $(COMMON) -DBB10_BUILD -DARM_ARCH -fgnu89-inline -Wno-unused-variable -Wno-unused-label \
+# -marm: the BB10 gcc defaults to Thumb-2, but gpSP's dynarec emits ARM code that calls the C
+# memory/IO handlers with plain ARM BL/branches -> SIGILL in Thumb functions. Core must be ARM.
+GP_CFLAGS = $(COMMON) -Wc,-marm -DBB10_BUILD -DARM_ARCH -fgnu89-inline -Wno-unused-variable -Wno-unused-label \
             $(SDL_INC) $(TCO_INC)
 
 LIBS     = -lbps -lscreen -lEGL -lGLESv2 -lGLESv1_CM -lasound -lxml2 -lpng14 -lz -lm -lsocket

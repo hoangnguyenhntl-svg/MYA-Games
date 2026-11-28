@@ -233,9 +233,16 @@ void init_main()
 #include <unistd.h>
 #include <sys/stat.h>
 /* GBA10: always-on start-up log in misc/gbaemu/gba10_log.txt (owner cannot debug on device) */
-static void gba10_crash(int sig)
+extern u8 *rom_translation_cache, *ram_translation_cache, *bios_translation_cache;
+int main(int argc, char *argv[]);
+static void gba10_crash(int sig, siginfo_t *si, void *uc)
 {
-  if (fLog) { fprintf(fLog, "[GBA10] CRASH signal %d\n", sig); fflush(fLog); }
+  if (fLog) {
+    fprintf(fLog, "[GBA10] CRASH signal %d code %d addr %p (rom cache %p, ram cache %p, bios cache %p, main %p)\n",
+            sig, si ? si->si_code : -1, si ? si->si_addr : 0,
+            rom_translation_cache, ram_translation_cache, bios_translation_cache, (void *)main);
+    fflush(fLog);
+  }
   signal(sig, SIG_DFL);
   raise(sig);
 }
@@ -252,11 +259,15 @@ static void gba10_log_open(void)
   mkdir("/accounts/1000/shared/misc/gbaemu", 0777);
   fLog = fopen("/accounts/1000/shared/misc/gbaemu/gba10_log.txt", "w");
   if (fLog) setvbuf(fLog, NULL, _IONBF, 0);
-  signal(SIGSEGV, gba10_crash);
-  signal(SIGBUS, gba10_crash);
-  signal(SIGILL, gba10_crash);
-  signal(SIGABRT, gba10_crash);
-  signal(SIGFPE, gba10_crash);
+  {
+    struct sigaction sa;
+    int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE };
+    int k;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = gba10_crash;
+    sa.sa_flags = SA_SIGINFO;
+    for (k = 0; k < 5; k++) sigaction(sigs[k], &sa, NULL);
+  }
 }
 #define GTRACE(msg) do { if (fLog) { fprintf(fLog, "[GBA10] %s\n", msg); fflush(fLog); } } while (0)
 #else
@@ -275,7 +286,7 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.5 (main)");
+  GTRACE("start 0.6 (main)");
   /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
      say so on screen instead of quitting silently */
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)
