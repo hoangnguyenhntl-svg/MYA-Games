@@ -285,6 +285,79 @@ static void gles2_destroy()
 	glDeleteProgram(shader.program); SHOW_ERROR
 }
 
+/* ---- GBA10 layout (Q20 720x720): the game at the largest integer scale (3x = 720x480) at the
+   top, the info panel (gba10_ui.c) in the remaining strip below. GL viewports are bottom-up. */
+static int scr_w = 0, scr_h = 0;
+static int game_vp[4];
+static int panel_vp[4];
+static GLuint uiTexture = 0;
+
+void video_set_screen(int w, int h)
+{
+	int scale, gw, gh;
+	scr_w = w; scr_h = h;
+	scale = w / 240;
+	if (h / 160 < scale) scale = h / 160;
+	if (scale < 1) scale = 1;
+	gw = 240 * scale; gh = 160 * scale;
+	if (h - gh >= 60) {
+		/* room for the panel: game at the top, panel fills the rest */
+		game_vp[0] = (w - gw) / 2; game_vp[1] = h - gh; game_vp[2] = gw; game_vp[3] = gh;
+		panel_vp[0] = 0; panel_vp[1] = 0; panel_vp[2] = w; panel_vp[3] = h - gh;
+	} else {
+		game_vp[0] = (w - gw) / 2; game_vp[1] = (h - gh) / 2; game_vp[2] = gw; game_vp[3] = gh;
+		panel_vp[2] = panel_vp[3] = 0;
+	}
+	SLOG("layout: screen %dx%d, game %dx%d at %d,%d (scale %d), panel %dx%d", w, h, gw, gh, game_vp[0], game_vp[1], scale, panel_vp[2], panel_vp[3]);
+}
+
+void video_get_screen(int *w, int *h) { *w = scr_w; *h = scr_h; }
+
+void video_begin_frame(void)
+{
+	if (scr_w > 0) glViewport(0, 0, scr_w, scr_h);
+	glClear(GL_COLOR_BUFFER_BIT);
+}
+
+static void draw_quad(void)
+{
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glEnableVertexAttribArray(shader.a_position);
+	glEnableVertexAttribArray(shader.a_texcoord);
+	glVertexAttribPointer(shader.a_position, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), vertices);
+	glVertexAttribPointer(shader.a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), texCoords);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+/* RGB565 UI buffer: fullscreen=1 -> whole screen (picker), else the panel strip */
+void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscreen)
+{
+	if (!shader.program) return;
+	if (!fullscreen && (panel_vp[2] == 0 || panel_vp[3] == 0)) return;
+	if (!uiTexture) {
+		glGenTextures(1, &uiTexture);
+		glBindTexture(GL_TEXTURE_2D, uiTexture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		upload = 1;
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, uiTexture);
+	{
+		/* the panel and the picker share the texture: re-upload whenever the size changes */
+		static int last_w = 0, last_h = 0;
+		if (upload || w != last_w || h != last_h) {
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
+			last_w = w; last_h = h;
+		}
+	}
+	if (fullscreen) glViewport(0, 0, scr_w, scr_h);
+	else glViewport(panel_vp[0], panel_vp[1], panel_vp[2], panel_vp[3]);
+	draw_quad();
+}
+
 #ifdef GBA_USE_RGBA8888
 static void gles2_Draw( uint32_t *pixels)
 #else
@@ -294,7 +367,8 @@ static void gles2_Draw( uint16_t *pixels)
 	if(!shader.program)
 		return;
 
-	glClear(GL_COLOR_BUFFER_BIT );
+	video_begin_frame();
+	if (scr_w > 0) glViewport(game_vp[0], game_vp[1], game_vp[2], game_vp[3]);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, textures[0]);
 #if 0 //def GBA_USE_RGBA8888

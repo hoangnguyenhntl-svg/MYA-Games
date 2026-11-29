@@ -23,6 +23,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include "gles_video.h"
+#include "gba10_ui.h"
 #include "time.h"
 #include <bps/dialog.h>
 #include <bps/bps.h>
@@ -343,6 +344,9 @@ u32 keyboard_config_map[PLAT_KEY_COUNT] =
 
 
 #define MAX_VIDEO_MEM (480*270*4)
+/* GBA10: the GL surface is the real screen size (720x720 on the Q20); gles_video.c lays out
+   the game (3x) and the info panel inside it. 480x320 was stretched to the square screen. */
+static int gba10_screen_w = 720, gba10_screen_h = 720;
 static int video_started=0;
 #ifdef GBA_USE_RGBA8888
 static uint32_t * video_buff;
@@ -364,9 +368,9 @@ void gpsp_setFullScreen(void)
     flags |= SDL_OPENGL | SDL_RESIZABLE;
 
 #ifdef GBA_USE_RGBA8888
-    myVideoSurface = SDL_SetVideoMode(480, 320, 32, flags); // STL100_1 device and simulator can only support 32bit surface type
+    myVideoSurface = SDL_SetVideoMode(gba10_screen_w, gba10_screen_h, 32, flags); // STL100_1 device and simulator can only support 32bit surface type
 #else
-    myVideoSurface = SDL_SetVideoMode(480, 320, 16, flags); // 16 bit surface type for all other devices
+    myVideoSurface = SDL_SetVideoMode(gba10_screen_w, gba10_screen_h, 16, flags); // 16 bit surface type for all other devices
 #endif
 
     // Print out some information about the video surface
@@ -390,9 +394,9 @@ void gpsp_setNormalAspectRatio(void)
     flags |= SDL_OPENGL | SDL_RESIZABLE;
 
 #ifdef GBA_USE_RGBA8888
-    myVideoSurface = SDL_SetVideoMode(480, 320, 32, flags); // STL100_1 device and simulator can only support 32bit surface type
+    myVideoSurface = SDL_SetVideoMode(gba10_screen_w, gba10_screen_h, 32, flags); // STL100_1 device and simulator can only support 32bit surface type
 #else
-    myVideoSurface = SDL_SetVideoMode(480, 320, 16, flags); // 16 bit surface type for all other devices
+    myVideoSurface = SDL_SetVideoMode(gba10_screen_w, gba10_screen_h, 16, flags); // 16 bit surface type for all other devices
 #endif
 
     // Print out some information about the video surface
@@ -426,7 +430,12 @@ void gpsp_plat_init(void)
 		exit(1);
 	}
 
-	SLOG("plat: SDL_Init ok, set video mode");
+	{
+		const SDL_VideoInfo *vi = SDL_GetVideoInfo();
+		if (vi && vi->current_w > 0 && vi->current_h > 0) { gba10_screen_w = vi->current_w; gba10_screen_h = vi->current_h; }
+		video_set_screen(gba10_screen_w, gba10_screen_h);
+	}
+	SLOG("plat: SDL_Init ok, set video mode %dx%d", gba10_screen_w, gba10_screen_h);
 	gpsp_setNormalAspectRatio();
 	SLOG("plat: video mode ok");
 
@@ -462,6 +471,7 @@ void gpsp_plat_quit(void)
 void *fb_flip_screen(void)
 {
 	video_draw(video_buff);
+	gba10_panel_draw();
 	return video_buff;
 }
 

@@ -29,3 +29,10 @@ void video_draw(uint32_t *pixels);
 #else
 void video_draw(uint16_t *pixels);
 #endif
+
+#include <stdint.h>
+/* GBA10 layout + UI drawing (see gles_video.c / gba10_ui.c) */
+void video_set_screen(int w, int h);
+void video_get_screen(int *w, int *h);
+void video_begin_frame(void);
+void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscreen);

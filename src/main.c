@@ -20,6 +20,7 @@
 #include "common.h"
 #include <ctype.h>
 #include "bb10/bbHelper.h"
+#include "bb10/gba10_ui.h"
 
 #ifdef PSP_BUILD
 
@@ -286,7 +287,7 @@ int main(int argc, char *argv[])
 
 #ifdef BB10_BUILD
   gba10_log_open();
-  GTRACE("start 0.9 (main)");
+  GTRACE("start 1.0 (main)");
   /* GBA10: without the Shared Files permission nothing in misc/ can be read (BIOS, ROMs):
      say so on screen instead of quitting silently */
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)
@@ -360,8 +361,17 @@ int main(int argc, char *argv[])
 
   char load_filename[512];
 
-  // Show BB10 dialog for ROM file selection
-  loadRomDialog(load_filename);
+  // GBA10 game picker (720x720, recent games first)
+  load_filename[0] = 0;
+  if (gba10_rom_count() == 0)
+  {
+      bbShowAlert("GBA10: chưa có game",
+              "Chép các file game .gba (hoặc .zip) vào thư mục misc/roms/gba rồi mở lại app.");
+  }
+  else
+  {
+      gba10_pick_rom(load_filename, 0);
+  }
 
   SLOG("rom selected: '%s'", load_filename);
   if ( !load_filename[0] )

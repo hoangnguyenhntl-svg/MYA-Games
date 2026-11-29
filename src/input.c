@@ -1,3 +1,6 @@
+#ifdef BB10_BUILD
+#include "bb10/gba10_ui.h"
+#endif
 /* gameplaySP
  *
  * Copyright (C) 2006 Exophase <exophase@gmail.com>
@@ -933,7 +936,7 @@ u32 update_input()
         	save_state(current_savestate_filename, current_screen);
         	free(current_screen);
 #ifdef BB10_BUILD
-        	bbShowNotification("Đã lưu nhanh (Z)");
+        	gba10_panel_message("Da luu nhanh");
 #endif
         }
         else if(event.key.keysym.sym == SDLK_F7 || event.key.keysym.sym == SDLK_x)
@@ -943,7 +946,7 @@ u32 update_input()
         	load_state(current_savestate_filename);
 //        	debug_on();
 #ifdef BB10_BUILD
-        	bbShowNotification("Đã tải lại bản lưu nhanh (X)");
+        	gba10_panel_message("Da tai lai ban luu");
 #endif
         	return 1;
         }
@@ -956,8 +959,8 @@ u32 update_input()
         {
         	  char load_filename[512];
 
-        	  // Show BB10 dialog for ROM file selection
-        	  loadRomDialog(load_filename);
+        	  // GBA10 game picker (back to the game when cancelled)
+        	  gba10_pick_rom(load_filename, 1);
 
         	  if ( load_filename[0] )
         	  {
@@ -982,6 +985,15 @@ u32 update_input()
                 gpsp_setNormalAspectRatio();
             }
 
+        }
+        /* GBA10 save slots: N = next slot, 1-5 = slot */
+        else if (event.key.keysym.sym == SDLK_n)
+        {
+            gba10_next_slot();
+        }
+        else if (event.key.keysym.sym >= SDLK_1 && event.key.keysym.sym <= SDLK_5)
+        {
+            gba10_set_slot(event.key.keysym.sym - SDLK_1);
         }
 #endif
         else
