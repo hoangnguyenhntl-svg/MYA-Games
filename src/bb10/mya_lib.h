@@ -4,7 +4,7 @@
    play statistics (misc/gbaemu/stats.txt) and last-frame thumbnails (misc/gbaemu/shots). */
 #include <stdint.h>
 
-enum { SYS_GBA = 0, SYS_GBC, SYS_NES, SYS_SNES, SYS_SEGA, SYS_COUNT };
+enum { SYS_GBA = 0, SYS_GBC, SYS_NES, SYS_SNES, SYS_SEGA, SYS_PS1, SYS_ARCADE, SYS_COUNT };
 
 typedef struct {
 	const char *id;       /* folder name under misc/roms */

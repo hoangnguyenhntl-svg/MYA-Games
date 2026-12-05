@@ -18,3 +18,12 @@ for d in $DIRS; do
   cp $d/*_libretro_qnx.so out/ 2>/dev/null
 done
 ls -la out/*.so 2>/dev/null
+
+# ---- PS1 / Arcade (MYA Games 2.3), built separately:
+#  pcsx_rearmed: apply patches/pcsx_rearmed.patch, copy patches/pcsx_stdalign.h to include/stdalign.h,
+#    make -f Makefile.libretro platform=qnx CC/CXX/AR as above EXTRA_LDFLAGS=-Wl,-z,text
+#  FBNeo (src/burner/libretro): apply patches/fbneo.patch, then
+#    make platform=qnx GIT_VERSION=unknown CC=cores/qcc_wrap.sh CXX="cores/qcc_wrap.sh -lang-c++" -j8 -k
+#    the final link exceeds the Windows command line: ntoarmv7-ar the objects into libfbneo_all.a
+#    (xargs -n 200) and link -shared -Wl,--whole-archive libfbneo_all.a -lcpp -lm
+#    -Wl,--version-script=../../burner/libretro/link.T; strip --strip-unneeded into out/

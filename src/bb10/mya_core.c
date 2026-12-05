@@ -96,6 +96,8 @@ static struct retro_system_av_info av;
 static char sys_dir[256], save_dir[256];
 
 static uint16_t *frame565;            /* last frame, converted */
+static uint16_t *rot565;              /* the same, turned upright (vertical arcade games) */
+static unsigned rotation = 0;          /* RETRO_ENVIRONMENT_SET_ROTATION: 90-degree steps counter-clockwise */
 static int fw, fh, fpitch;            /* pixels */
 static uint16_t joy;                  /* RETRO_DEVICE_ID_JOYPAD_* bits */
 
@@ -122,6 +124,7 @@ static bool environment(unsigned cmd, void *data)
 {
 	switch (cmd) {
 	case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool *)data = true; return true;
+	case RETRO_ENVIRONMENT_SET_ROTATION: rotation = *(const unsigned *)data & 3; return true;
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
 		enum retro_pixel_format f = *(const enum retro_pixel_format *)data;
 		if (f != RETRO_PIXEL_FORMAT_RGB565 && f != RETRO_PIXEL_FORMAT_XRGB8888 && f != RETRO_PIXEL_FORMAT_0RGB1555) return false;
@@ -162,6 +165,34 @@ static bool environment(unsigned cmd, void *data)
 	}
 }
 
+/* frame565 (fw x fh) turned by `rotation` quarter turns counter-clockwise into rot565; fw / fh and
+   frame565 then describe the upright picture */
+static void rotate_frame(void)
+{
+	static size_t rcap = 0;
+	int w = fw, h = fh, x, y;
+	size_t n = (size_t)w * h;
+	if (n == 0) return;
+	if (!rot565 || n > rcap) {
+		free(rot565);
+		rot565 = (uint16_t *)malloc(n * 2 + 64);
+		rcap = rot565 ? n : 0;
+		if (!rot565) return;
+	}
+	for (y = 0; y < h; y++) {
+		const uint16_t *s = frame565 + (size_t)y * w;
+		for (x = 0; x < w; x++) {
+			switch (rotation) {
+			case 1: rot565[(size_t)(w - 1 - x) * h + y] = s[x]; break;              /* 90 ccw */
+			case 2: rot565[(size_t)(h - 1 - y) * w + (w - 1 - x)] = s[x]; break;    /* 180 */
+			default: rot565[(size_t)x * h + (h - 1 - y)] = s[x]; break;             /* 270 ccw */
+			}
+		}
+	}
+	if (rotation != 2) { fw = h; fh = w; fpitch = fw; }
+	memcpy(frame565, rot565, n * 2);       /* frame565 holds n pixels already */
+}
+
 static void video_cb(const void *data, unsigned width, unsigned height, size_t pitch)
 {
 	unsigned i, j;
@@ -189,6 +220,7 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
 			for (i = 0; i < width; i++) { uint16_t p = s[i]; d[i] = (uint16_t)(((p & 0x7C00) << 1) | ((p & 0x03E0) << 1) | ((p >> 4) & 0x20) | (p & 0x1F)); }
 		}
 	}
+	if (rotation) rotate_frame();
 }
 
 /* ------------------------------------------------------------------ audio: ring + resampler */
@@ -290,6 +322,8 @@ static int key_bit(SDLKey k)
 	case SDLK_i: return RETRO_DEVICE_ID_JOYPAD_Y;
 	case SDLK_q: return RETRO_DEVICE_ID_JOYPAD_L;
 	case SDLK_p: return RETRO_DEVICE_ID_JOYPAD_R;
+	case SDLK_e: return RETRO_DEVICE_ID_JOYPAD_L2;    /* PS1 */
+	case SDLK_u: return RETRO_DEVICE_ID_JOYPAD_R2;
 	case SDLK_SPACE: case SDLK_BACKSPACE: return RETRO_DEVICE_ID_JOYPAD_START;
 	case SDLK_RETURN: return RETRO_DEVICE_ID_JOYPAD_SELECT;
 	default: return -1;
@@ -398,6 +432,7 @@ int mya_core_run(MyaGame *g)
 	snprintf(sys_dir, sizeof(sys_dir), "/accounts/1000/shared/misc/roms/%s", mya_systems[g->sys].id);
 	snprintf(save_dir, sizeof(save_dir), "%s", mya_lib_dir("saves", g->sys));
 	pixfmt = RETRO_PIXEL_FORMAT_0RGB1555;
+	rotation = 0;
 	fw = fh = 0;
 
 	cur->set_environment(environment);

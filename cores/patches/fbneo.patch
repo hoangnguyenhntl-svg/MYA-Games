@@ -1,0 +1,65 @@
+diff --git a/src/burn/drv/sega/d_y2.cpp b/src/burn/drv/sega/d_y2.cpp
+index 51eca43..0aade7d 100644
+--- a/src/burn/drv/sega/d_y2.cpp
++++ b/src/burn/drv/sega/d_y2.cpp
+@@ -1320,6 +1320,21 @@ static void RenderSpanFast(INT32 y, INT32 startx, INT32 stopx, const Y2Poly &pol
+ 	}
+ }
+ 
++// BB10 build (gcc 4.6): templates whose address is only taken inside ?: are not instantiated -
++// instantiate them explicitly
++#if defined(__GNUC__) && __GNUC__ == 4 && __GNUC_MINOR__ < 7
++template void RenderSpan<false, false>(INT32, INT32, INT32, const Y2Poly &);
++template void RenderSpan<true, false>(INT32, INT32, INT32, const Y2Poly &);
++template void RenderSpan<true, true>(INT32, INT32, INT32, const Y2Poly &);
++#define Y2_INST(k) \
++	template void RenderSpanFast<true, k, true>(INT32, INT32, INT32, const Y2Poly &); \
++	template void RenderSpanFast<true, k, false>(INT32, INT32, INT32, const Y2Poly &); \
++	template void RenderSpanFast<false, k, true>(INT32, INT32, INT32, const Y2Poly &); \
++	template void RenderSpanFast<false, k, false>(INT32, INT32, INT32, const Y2Poly &);
++Y2_INST(4) Y2_INST(8) Y2_INST(16) Y2_INST(SPAN_BILINEAR) Y2_INST(SPAN_SNAPSHOT)
++#undef Y2_INST
++#endif
++
+ typedef void (*Y2SpanFn)(INT32 y, INT32 startx, INT32 stopx, const Y2Poly &poly);
+ 
+ static Y2SpanFn SpanFastPick(INT32 kind, INT32 perspective, INT32 depth)
+diff --git a/src/dep/libs/dr_libs/dr_flac.h b/src/dep/libs/dr_libs/dr_flac.h
+index 55931a4..b503929 100644
+--- a/src/dep/libs/dr_libs/dr_flac.h
++++ b/src/dep/libs/dr_libs/dr_flac.h
+@@ -8591,7 +8591,7 @@ static drflac_result drflac_result_from_errno(int e)
+     #ifdef EHOSTUNREACH
+         case EHOSTUNREACH: return DRFLAC_NO_HOST;
+     #endif
+-    #ifdef EALREADY
++    #if defined(EALREADY) && (!defined(EBUSY) || EALREADY != EBUSY)   /* QNX: EALREADY == EBUSY */
+         case EALREADY: return DRFLAC_IN_PROGRESS;
+     #endif
+     #ifdef EINPROGRESS
+diff --git a/src/dep/libs/dr_libs/dr_mp3.h b/src/dep/libs/dr_libs/dr_mp3.h
+index e41b1e2..f1a750d 100644
+--- a/src/dep/libs/dr_libs/dr_mp3.h
++++ b/src/dep/libs/dr_libs/dr_mp3.h
+@@ -3779,7 +3779,7 @@ static drmp3_result drmp3_result_from_errno(int e)
+     #ifdef EHOSTUNREACH
+         case EHOSTUNREACH: return DRMP3_NO_HOST;
+     #endif
+-    #ifdef EALREADY
++    #if defined(EALREADY) && (!defined(EBUSY) || EALREADY != EBUSY)   /* QNX: EALREADY == EBUSY */
+         case EALREADY: return DRMP3_IN_PROGRESS;
+     #endif
+     #ifdef EINPROGRESS
+diff --git a/src/dep/libs/dr_libs/dr_wav.h b/src/dep/libs/dr_libs/dr_wav.h
+index 6639df9..dac66f7 100644
+--- a/src/dep/libs/dr_libs/dr_wav.h
++++ b/src/dep/libs/dr_libs/dr_wav.h
+@@ -5128,7 +5128,7 @@ DRWAV_PRIVATE drwav_result drwav_result_from_errno(int e)
+     #ifdef EHOSTUNREACH
+         case EHOSTUNREACH: return DRWAV_NO_HOST;
+     #endif
+-    #ifdef EALREADY
++    #if defined(EALREADY) && (!defined(EBUSY) || EALREADY != EBUSY)   /* QNX: EALREADY == EBUSY */
+         case EALREADY: return DRWAV_IN_PROGRESS;
+     #endif
+     #ifdef EINPROGRESS

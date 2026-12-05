@@ -1,0 +1,22 @@
+diff --git a/plugins/dfsound/arm_utils.S b/plugins/dfsound/arm_utils.S
+index 6d4ca88..6716e3f 100644
+--- a/plugins/dfsound/arm_utils.S
++++ b/plugins/dfsound/arm_utils.S
+@@ -21,10 +21,15 @@ ptr_ChanBuf:   .word ESYM(ChanBuf)
+ 
+ .macro load_varadr reg var
+ #if defined(HAVE_ARMV7) && defined(TEXRELS_FORBIDDEN)
+-	movw	\reg, #:lower16:(ptr_\var-(1678f+8))
+-	movt	\reg, #:upper16:(ptr_\var-(1678f+8))
++	@ BB10 (QNX binutils): MOVW/MOVT_PREL end up as text relocations in a shared object,
++	@ a PC-relative literal (R_ARM_REL32) does not
++	ldr	\reg, 1679f
+ 1678:
+ 	ldr	\reg, [pc, \reg]
++	b	1680f
++1679:
++	.word	ptr_\var-(1678b+8)
++1680:
+ #elif defined(HAVE_ARMV7) && !defined(__PIC__)
+ 	movw	\reg, #:lower16:ESYM(\var)
+ 	movt	\reg, #:upper16:ESYM(\var)

@@ -154,6 +154,8 @@ static const char *keys_for(int sys)
 	switch (sys) {
 	case SYS_SNES: return "L / K  A · B|O / I  X · Y|Q / P  L · R";
 	case SYS_SEGA: return "I / K / L  A · B · C|Space  Start";
+	case SYS_PS1:  return "L / K  Tròn · X|O / I  Tam giác · Vuông|Q P  L1 R1|E U  L2 R2";
+	case SYS_ARCADE: return "L K O I  nút 1-4|Enter  bỏ xu|Space  Start";
 	case SYS_GBA:  return "L / K  A · B|Q / P  L · R";
 	default:       return "L / K  A · B|Space  Start";
 	}
@@ -1004,6 +1006,20 @@ static void render_recent(MyaCanvas *c)
 	render_grid(c, U(130));
 }
 
+/* a PlayStation BIOS in misc/roms/ps1 (PCSX ReARMed runs many games without one) */
+static int ps1_bios(void)
+{
+	static const char *names[] = { "scph5501.bin", "scph1001.bin", "scph7001.bin", "scph5500.bin", "scph5502.bin", "scph101.bin", "psxonpsp660.bin", 0 };
+	char p[256];
+	struct stat st;
+	int i;
+	for (i = 0; names[i]; i++) {
+		snprintf(p, sizeof(p), "/accounts/1000/shared/misc/roms/ps1/%s", names[i]);
+		if (stat(p, &st) == 0) return 1;
+	}
+	return 0;
+}
+
 static void render_settings(MyaCanvas *c)
 {
 	int s, y = U(76), n[SYS_COUNT], i;
@@ -1016,21 +1032,24 @@ static void render_settings(MyaCanvas *c)
 	y += U(26);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Chép ROM vào misc/roms/<hệ máy> trong máy hoặc trên thẻ nhớ.", C_GREY, U(676));
 	y += U(28);
-	for (s = 0; s < SYS_COUNT; s++) {
-		pill(c, U(22), y, U(26), U(10), mya_systems[s].label, MYA_SEMI, U(12), mya_systems[s].badge, C_WHITE, U(64));
-		snprintf(t, sizeof(t), "misc/roms/%s  ·  %d game", mya_systems[s].id, n[s]);
-		mya_text(c, MYA_REGULAR, U(14), U(100), y + U(3), t, C_INK, U(600));
-		y += U(34);
+	for (s = 0; s < SYS_COUNT; s++) {   /* two columns: 7 systems */
+		int cx = U(s % 2 ? 372 : 22), cy = y + (s / 2) * U(34);
+		pill(c, cx, cy, U(26), U(10), mya_systems[s].label, MYA_SEMI, U(12), mya_systems[s].badge, C_WHITE, U(72));
+		snprintf(t, sizeof(t), "roms/%s  ·  %d game", mya_systems[s].id, n[s]);
+		mya_text(c, MYA_REGULAR, U(14), cx + U(82), cy + U(3), t, C_INK, U(260));
 	}
+	y += ((SYS_COUNT + 1) / 2) * U(34);
 	y += U(8);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, gba10_bios_ok ? "BIOS GBA: đã có (misc/roms/gba/gba_bios.bin)" : "BIOS GBA: chưa có - chép gba_bios.bin vào misc/roms/gba để chơi GBA", gba10_bios_ok ? C_GREY : C_ORANGE, U(676));
+	y += U(24);
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, ps1_bios() ? "BIOS PS1: đã có (misc/roms/ps1)" : "BIOS PS1: chưa có - nhiều game vẫn chạy; chép scph5501.bin vào misc/roms/ps1 để chạy chuẩn hơn", C_GREY, U(676));
 	y += U(34);
 	mya_text(c, MYA_SEMI, U(16), U(22), y, "Phím", C_INK, 0);
 	y += U(26);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Menu: 1-5 đổi màn · Q / P đổi tab · A / D chọn · Enter chơi · F tìm · K quay lại", C_SOFT, U(676)); y += U(22);
-	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W A S D · L = A · K = B · O / I = X / Y · Q / P = L / R", C_SOFT, U(676)); y += U(22);
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W A S D · L = A · K = B · O / I = X / Y · Q / P = L / R · E / U = L2 / R2", C_SOFT, U(676)); y += U(22);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Space = Start · Enter = Select · Z lưu · X tải · chạm “Về menu” để thoát", C_SOFT, U(676)); y += U(34);
-	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Games 2.1 · gpSP, Gambatte, FCEUmm, Snes9x 2010, Genesis Plus GX · font Be Vietnam Pro (OFL)", MYA_RGB(0xB0, 0xB0, 0xB6), U(676));
+	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Games 2.3 · gpSP, Gambatte, FCEUmm, Snes9x 2010, Genesis Plus GX, PCSX ReARMed, FinalBurn Neo", MYA_RGB(0xB0, 0xB0, 0xB6), U(676));
 }
 
 static void render_bg(MyaCanvas *c)

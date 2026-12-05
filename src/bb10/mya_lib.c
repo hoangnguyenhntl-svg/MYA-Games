@@ -15,6 +15,8 @@ const MyaSystem mya_systems[SYS_COUNT] = {
 	{ "nes",  "NES",  "fceumm_libretro_qnx.so",           ";nes;fds;unf;unif;",                0xE8384A, 0x7A1420, 0xE8384A },
 	{ "snes", "SNES", "snes9x2010_libretro_qnx.so",       ";smc;sfc;swc;fig;",                 0x8A9AE0, 0x3A3F86, 0x7C8BD6 },
 	{ "sega", "Sega", "genesis_plus_gx_libretro_qnx.so",  ";md;gen;smd;bin;sms;gg;sg;mdx;68k;", 0x3A3A44, 0x0E0E12, 0x2E2E36 },
+	{ "ps1",  "PS1",  "pcsx_rearmed_libretro_qnx.so",     ";cue;pbp;chd;m3u;ccd;iso;img;bin;",  0x5C6F86, 0x232A36, 0x4A6488 },
+	{ "arcade", "Arcade", "fbneo_libretro_qnx.so",        ";zip;7z;",                          0xF2A33A, 0xA8401C, 0xE07A22 },
 };
 
 #define BASE      "/accounts/1000/shared/misc"
@@ -65,6 +67,88 @@ static void clean_name(const char *file, char *out, int n)
 	if (!out[0]) snprintf(out, n, "%.*s", len, file);
 }
 
+static int file_exists(const char *dir, const char *name, int len, const char *ext)
+{
+	char p[600];
+	struct stat st;
+	snprintf(p, sizeof(p), "%s/%.*s.%s", dir, len, name, ext);
+	return stat(p, &st) == 0;
+}
+
+/* PS1: one entry per game - a .bin / .img next to its .cue / .ccd is part of that disc, the BIOS
+   files (scph*.bin, *bios*) are not games */
+static int ps1_listed(const char *dir, const char *name)
+{
+	const char *ext = ext_of(name);
+	int len = (int)(ext - name) - 1;
+	char low[256];
+	int i;
+	for (i = 0; name[i] && i < 255; i++) low[i] = (char)tolower((unsigned char)name[i]);
+	low[i] = 0;
+	if (!strncmp(low, "scph", 4) || strstr(low, "bios") || strstr(low, "psxonpsp")) return 0;
+	if (!strcasecmp(ext, "bin") || !strcasecmp(ext, "img")) {
+		if (strstr(low, "(track ")) return 0;    /* multi-track disc: listed through its .cue */
+		if (file_exists(dir, name, len, "cue") || file_exists(dir, name, len, "CUE") ||
+		    file_exists(dir, name, len, "ccd") || file_exists(dir, name, len, "CCD")) return 0;
+	}
+	return 1;
+}
+
+/* Arcade: BIOS / device sets that sit next to the games but cannot be played on their own */
+static int arcade_bios(const char *name)
+{
+	static const char *bios[] = { "neogeo", "neocdz", "pgm", "decocass", "isgsm", "midssio", "nmk004",
+		"ym2608", "cchip", "bubsys", "namcoc69", "namcoc70", "namcoc75", "qsound", "skns", "hng64",
+		"cpzn1", "cpzn2", "coh1000c", "coh1000t", "konamigx", "taitofx1", "stvbios", "sys246",
+		"naomi", "awbios", "megaplay", "megatech", "playch10", "nss", "fdsbios", "spec128", "msx",
+		"coleco", "channelf", "sgx", "segacd", "spectrum", 0 };
+	char low[64];
+	const char *dot = strrchr(name, '.');
+	int i, len = dot ? (int)(dot - name) : (int)strlen(name);
+	if (len >= (int)sizeof(low)) return 0;
+	for (i = 0; i < len; i++) low[i] = (char)tolower((unsigned char)name[i]);
+	low[len] = 0;
+	for (i = 0; bios[i]; i++) if (!strcmp(low, bios[i])) return 1;
+	return 0;
+}
+
+/* Arcade zips are short set names ("sf2ce.zip"): the title comes from arcade_names.txt
+   (name TAB title, made from FinalBurn Neo's gamelist), loaded on first use */
+static char *arcade_names;
+
+static int arcade_title(const char *file, char *out, int n)
+{
+	char key[72];
+	const char *dot = strrchr(file, '.'), *p;
+	int len = dot ? (int)(dot - file) : (int)strlen(file), i;
+	if (!arcade_names) {
+		const char *home = getenv("HOME");
+		char path[512];
+		FILE *f;
+		long sz;
+		snprintf(path, sizeof(path), "%s/../app/native/arcade_names.txt", home ? home : ".");
+		f = fopen(path, "rb");
+		if (!f) { arcade_names = (char *)calloc(1, 2); return 0; }
+		fseek(f, 0, SEEK_END); sz = ftell(f); fseek(f, 0, SEEK_SET);
+		arcade_names = (char *)malloc(sz + 2);
+		if (!arcade_names) { fclose(f); return 0; }
+		arcade_names[0] = '\n';
+		sz = (long)fread(arcade_names + 1, 1, sz, f);
+		arcade_names[sz + 1] = 0;
+		fclose(f);
+	}
+	if (len <= 0 || len > 60) return 0;
+	key[0] = '\n';
+	for (i = 0; i < len; i++) key[i + 1] = (char)tolower((unsigned char)file[i]);
+	key[len + 1] = '\t'; key[len + 2] = 0;
+	p = strstr(arcade_names, key);
+	if (!p) return 0;
+	p += len + 2;
+	for (i = 0; p[i] && p[i] != '\n' && p[i] != '\r' && i < n - 1; i++) out[i] = p[i];
+	out[i] = 0;
+	return i > 0;
+}
+
 static void scan_dir(const char *dir, int sys)
 {
 	DIR *d = opendir(dir);
@@ -75,10 +159,13 @@ static void scan_dir(const char *dir, int sys)
 		if (e->d_name[0] == '.') continue;
 		if (!ext_in(ext_of(e->d_name), mya_systems[sys].exts)) continue;
 		if (sys == SYS_SEGA && !strcasecmp(ext_of(e->d_name), "bin") && strstr(e->d_name, "bios")) continue;
+		if (sys == SYS_PS1 && !ps1_listed(dir, e->d_name)) continue;
+		if (sys == SYS_ARCADE && arcade_bios(e->d_name)) continue;
 		g = &games[ngames++];
 		memset(g, 0, sizeof(*g));
 		snprintf(g->path, sizeof(g->path), "%s/%s", dir, e->d_name);
-		clean_name(e->d_name, g->name, sizeof(g->name));
+		if (sys != SYS_ARCADE || !arcade_title(e->d_name, g->name, sizeof(g->name)))
+			clean_name(e->d_name, g->name, sizeof(g->name));
 		snprintf(g->key, sizeof(g->key), "%s/%s", mya_systems[sys].id, e->d_name);
 		g->sys = sys;
 	}
