@@ -34,7 +34,7 @@
     <!-- A string value of the format <0-999>.<0-999>.<0-999> that represents application version which can be used to check for application upgrade.
          Values can also be 1-part or 2-part. It is not necessary to have a 3-part value.
          An updated version of application must have a versionNumber value higher than the previous version. Required. -->
-    <versionNumber>2.0.3</versionNumber>
+    <versionNumber>2.1.0</versionNumber>
 
     <!-- Fourth digit segment of the package version. First three segments are taken from the
          <versionNumber> element.  Must be an integer from 0 to 2^16-1 -->
@@ -62,6 +62,9 @@
     <!-- MYA Games: icon, header logo, UI font, libretro cores (dlopen'd from app/native/lib) -->
     <asset path="media/mgs-icon.png">mgs-icon.png</asset>
     <asset path="media/logo.png">logo.png</asset>
+    <asset path="media/home_bg.jpg">home_bg.jpg</asset>
+    <asset path="media/ic_gear_w.png">ic_gear_w.png</asset>
+    <asset path="media/ic_gear_d.png">ic_gear_d.png</asset>
     <asset path="media/fonts">fonts</asset>
     <asset path="cores/out/gambatte_libretro_qnx.so" type="Qnx/Elf">lib/gambatte_libretro_qnx.so</asset>
     <asset path="cores/out/fceumm_libretro_qnx.so" type="Qnx/Elf">lib/fceumm_libretro_qnx.so</asset>

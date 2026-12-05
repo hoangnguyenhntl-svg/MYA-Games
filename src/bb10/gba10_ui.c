@@ -2,7 +2,8 @@
  * MYA Games user interface (ex GBA10), styled like MYA Comics: white screens, Be Vietnam Pro,
  * orange accent, rounded pills. Drawn in software (mya_draw.c) into RGB565 canvases at the real
  * screen resolution (Q20 720x720, Passport 1440x1440) and shown through gles_video.c.
- *  - game list: Trang chủ (carousel), Thư viện (search + grid), Gần đây, Cài đặt; tabs per system
+ *  - game list: Home (your background + 4 favourites), Play list (carousel), Thư viện (search +
+ *    grid), Gần đây, Cài đặt (gear); tabs per system; one orange Chơi / Chơi tiếp button
  *  - GBA games return to gpSP (as before); GBC / NES / SNES / Sega run in mya_core.c from here
  *  - in-game panel under the game: title, system badge, 5 save slots, key hints, messages
  * The public functions keep the GBA10 names (gba10_ui.h) so gpSP's code paths are unchanged.
@@ -20,6 +21,8 @@
 #include <ctype.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <strings.h>
 #include "../logging.h"
 
 extern u32 savestate_slot;
@@ -285,7 +288,9 @@ int gba10_rom_count(void) { return mya_lib_scan(); }
 
 /* ------------------------------------------------------------------ game list screens */
 
-enum { SCR_HOME = 0, SCR_LIB = 1, SCR_RECENT = 3, SCR_SET = 4 };
+/* Home = your background picture + 4 favourite games; Play list = the carousel (was "Trang chủ");
+   SCR_BG = choosing the Home background (opened from Home) */
+enum { SCR_HOME = 0, SCR_PLAY = 1, SCR_LIB = 2, SCR_RECENT = 3, SCR_SET = 4, SCR_BG = 5 };
 
 static MyaCanvas scr;
 static int screen = SCR_HOME;
@@ -296,6 +301,7 @@ static int searching = 0;
 static int list[1024], list_n = 0;
 static char toast[128] = "";
 static u32 toast_until = 0;
+static MyaImage gear_w, gear_d;
 
 static const char *tab_label(int i) { return i == 0 ? "Tất cả" : mya_systems[i - 1].label; }
 
@@ -329,14 +335,12 @@ static void build_list(void)
 static MyaGame *sel_game(void)
 {
 	if (!list_n) return 0;
-	return mya_lib_game(list[screen == SCR_HOME ? home_cur : lib_sel]);
+	return mya_lib_game(list[screen == SCR_PLAY ? home_cur : lib_sel]);
 }
 
-/* the game the orange button plays: the selected one, or on Cài đặt the last one played */
-static MyaGame *nav_game(void)
+static MyaGame *last_played(void)
 {
 	int j, best = -1;
-	if (screen != SCR_SET && list_n) return sel_game();
 	for (j = 0; j < mya_lib_count(); j++)
 		if (mya_lib_game(j)->last && (best < 0 || mya_lib_game(j)->last > mya_lib_game(best)->last)) best = j;
 	return best < 0 ? 0 : mya_lib_game(best);
@@ -348,60 +352,361 @@ static void say(const char *t)
 	toast_until = SDL_GetTicks() + 2800;
 }
 
-/* hit areas for touch (screen pixels) */
+/* hit areas for touch (screen pixels); the last one added wins */
 typedef struct { int x, y, w, h, kind, val; } Hit;
-enum { HIT_TAB = 1, HIT_NAV, HIT_PLAY, HIT_CARD, HIT_CELL, HIT_SEARCH, HIT_READ };
-static Hit hits[96];
+enum { HIT_TAB = 1, HIT_NAV, HIT_CARD, HIT_CELL, HIT_SEARCH, HIT_READ, HIT_GEAR,
+       HIT_FAV, HIT_FDEL, HIT_FEDIT, HIT_BGBTN,
+       HIT_SCLOSE, HIT_SNOP, HIT_STAB, HIT_SROW, HIT_SPIN,
+       HIT_BTAB, HIT_BTHUMB, HIT_BUSE, HIT_BDEF };
+static Hit hits[128];
 static int nhits;
 static void hit(int x, int y, int w, int h, int kind, int val)
 {
-	if (nhits < 96) { hits[nhits].x = x; hits[nhits].y = y; hits[nhits].w = w; hits[nhits].h = h; hits[nhits].kind = kind; hits[nhits].val = val; nhits++; }
+	if (nhits < 128) { hits[nhits].x = x; hits[nhits].y = y; hits[nhits].w = w; hits[nhits].h = h; hits[nhits].kind = kind; hits[nhits].val = val; nhits++; }
 }
 
-static void draw_header(MyaCanvas *c)
+/* ------------------------------------------------------------------ Home: favourites + background */
+
+#define HOME_CFG   "/accounts/1000/shared/misc/gbaemu/home.txt"
+#define HOME_CACHE "/accounts/1000/shared/misc/gbaemu/home_bg.565"
+#define FAVS 4
+
+static char fav_key[FAVS][160];        /* MyaGame.key ("gbc/file.gbc"), "" = empty */
+static char bg_src[512];               /* chosen picture, "" = the built-in one */
+static int  home_loaded = 0;
+static int  fav_sel = 0, fav_edit = 0;
+static uint16_t *bg_px;                /* background at screen size */
+static int  bg_w, bg_h, bg_tried = 0;
+
+static void home_load(void)
+{
+	FILE *f;
+	char line[600];
+	int n = 0;
+	if (home_loaded) return;
+	home_loaded = 1;
+	f = fopen(HOME_CFG, "r");
+	if (!f) return;
+	while (fgets(line, sizeof(line), f)) {
+		size_t l = strlen(line);
+		while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+		if (n == 0) snprintf(bg_src, sizeof(bg_src), "%s", line);
+		else if (n <= FAVS) snprintf(fav_key[n - 1], sizeof(fav_key[0]), "%s", line);
+		n++;
+	}
+	fclose(f);
+}
+
+static void home_save(void)
+{
+	FILE *f = fopen(HOME_CFG ".tmp", "w");
+	int i, ok;
+	if (!f) return;
+	fprintf(f, "%s\n", bg_src);
+	for (i = 0; i < FAVS; i++) fprintf(f, "%s\n", fav_key[i]);
+	ok = !ferror(f);
+	if (fclose(f) != 0) ok = 0;
+	if (ok) rename(HOME_CFG ".tmp", HOME_CFG); else remove(HOME_CFG ".tmp");
+}
+
+static MyaGame *fav_game(int i)
+{
+	int j;
+	if (i < 0 || i >= FAVS || !fav_key[i][0]) return 0;
+	for (j = 0; j < mya_lib_count(); j++) if (!strcmp(mya_lib_game(j)->key, fav_key[i])) return mya_lib_game(j);
+	return 0;                          /* not found (SD card out?): shown as empty, key kept */
+}
+
+static int fav_count(void)
+{
+	int i, n = 0;
+	for (i = 0; i < FAVS; i++) if (fav_game(i)) n++;
+	return n;
+}
+
+static void bg_cache_write(const uint16_t *px, int w, int h)
+{
+	FILE *f = fopen(HOME_CACHE ".tmp", "wb");
+	uint16_t wh[2];
+	int ok;
+	if (!f) return;
+	wh[0] = (uint16_t)w; wh[1] = (uint16_t)h;
+	fwrite("MYT1", 1, 4, f);
+	fwrite(wh, 2, 2, f);
+	fwrite(px, 2, (size_t)w * h, f);
+	ok = !ferror(f);
+	if (fclose(f) != 0) ok = 0;
+	if (ok) rename(HOME_CACHE ".tmp", HOME_CACHE); else remove(HOME_CACHE ".tmp");
+}
+
+/* the chosen picture is converted once to the screen size and kept in home_bg.565 */
+static void bg_load(int w, int h)
+{
+	if (bg_px && bg_w == w && bg_h == h) return;
+	if (bg_tried) return;
+	bg_tried = 1;
+	free(bg_px); bg_px = 0;
+	if (bg_src[0]) {
+		FILE *f = fopen(HOME_CACHE, "rb");
+		if (f) {
+			char magic[4];
+			uint16_t wh[2];
+			if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "MYT1", 4) && fread(wh, 2, 2, f) == 2 && wh[0] == w && wh[1] == h) {
+				bg_px = (uint16_t *)malloc((size_t)w * h * 2);
+				if (bg_px && fread(bg_px, 2, (size_t)w * h, f) != (size_t)w * h) { free(bg_px); bg_px = 0; }
+			}
+			fclose(f);
+		}
+		if (!bg_px) {
+			bg_px = mya_image_load565(bg_src, w, h);
+			if (bg_px) bg_cache_write(bg_px, w, h);
+			else SLOG("[UI] background %s unreadable, using the default", bg_src);
+		}
+	}
+	if (!bg_px) bg_px = mya_image_load565(native_path("home_bg.jpg"), w, h);
+	bg_w = w; bg_h = h;
+}
+
+/* ------------------------------------------------------------------ "Gắn game" sheet */
+
+static int sheet_slot = -1;            /* favourite slot being filled, -1 = closed */
+static int sheet_filter = 0, sheet_sel = 0, sheet_top = 0;
+static int sheet_list[1024], sheet_n = 0;
+
+static void sheet_build(void)
+{
+	int i;
+	sheet_n = 0;
+	for (i = 0; i < mya_lib_count() && sheet_n < 1024; i++)
+		if (!sheet_filter || mya_lib_game(i)->sys == sheet_filter - 1) sheet_list[sheet_n++] = i;
+	if (sheet_sel >= sheet_n) sheet_sel = sheet_n ? sheet_n - 1 : 0;
+}
+
+static void sheet_open(int slot)
+{
+	int i;
+	if (!mya_lib_count()) { say("Chưa có game nào: chép ROM vào misc/roms"); return; }
+	sheet_slot = slot; sheet_filter = 0; sheet_sel = 0; sheet_top = 0;
+	sheet_build();
+	if (fav_game(slot))   /* replacing: start on the current game */
+		for (i = 0; i < sheet_n; i++) if (mya_lib_game(sheet_list[i]) == fav_game(slot)) sheet_sel = i;
+}
+
+static void sheet_pin(void)
+{
+	int i;
+	MyaGame *g;
+	if (sheet_slot < 0 || !sheet_n) return;
+	g = mya_lib_game(sheet_list[sheet_sel]);
+	for (i = 0; i < FAVS; i++) if (i != sheet_slot && !strcmp(fav_key[i], g->key)) fav_key[i][0] = 0;   /* no duplicates */
+	snprintf(fav_key[sheet_slot], sizeof(fav_key[0]), "%s", g->key);
+	fav_sel = sheet_slot;
+	home_save();
+	sheet_slot = -1;
+}
+
+static int sheet_rows_visible(void) { int n = (scr.h - U(214)) / U(64); return n < 1 ? 1 : n; }
+
+static void sheet_clamp(void)
+{
+	int vis = sheet_rows_visible();
+	if (sheet_sel < sheet_top) sheet_top = sheet_sel;
+	if (sheet_sel >= sheet_top + vis) sheet_top = sheet_sel - vis + 1;
+	if (sheet_top > sheet_n - vis) sheet_top = sheet_n - vis;
+	if (sheet_top < 0) sheet_top = 0;
+}
+
+/* ------------------------------------------------------------------ background picker */
+
+#define MAX_PICS 400
+typedef struct { char path[256]; long mtime; } Pic;
+static Pic pics[MAX_PICS];
+static int pic_n = 0, pic_sel = 0, pic_tab = 0;
+static uint16_t *pic_thumb[MAX_PICS];
+static uint16_t *pic_full;             /* selected picture at screen size (what Home would show) */
+static int pic_full_idx = -1;
+static const char *bg_tab_names[4] = { "Ảnh", "Camera", "Tải về", "Thẻ nhớ" };
+static const char *bg_tab_dirs[4][3] = {
+	{ "/accounts/1000/shared/photos", 0, 0 },
+	{ "/accounts/1000/shared/camera", 0, 0 },
+	{ "/accounts/1000/shared/downloads", 0, 0 },
+	{ "/accounts/1000/removable/sdcard/photos", "/accounts/1000/removable/sdcard/camera", "/accounts/1000/removable/sdcard/downloads" } };
+
+static int is_picture(const char *name)
+{
+	const char *e = strrchr(name, '.');
+	if (!e) return 0;
+	return !strcasecmp(e, ".jpg") || !strcasecmp(e, ".jpeg") || !strcasecmp(e, ".png");
+}
+
+static void pics_scan_dir(const char *dir, int depth)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	if (!d) return;
+	while ((e = readdir(d)) && pic_n < MAX_PICS) {
+		char p[512];
+		struct stat st;
+		if (e->d_name[0] == '.') continue;
+		snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+		if (stat(p, &st) != 0) continue;
+		if (S_ISDIR(st.st_mode)) { if (depth < 2) pics_scan_dir(p, depth + 1); continue; }
+		if (!is_picture(e->d_name) || strlen(p) >= sizeof(pics[0].path) || st.st_size < 1024) continue;
+		snprintf(pics[pic_n].path, sizeof(pics[0].path), "%s", p);
+		pics[pic_n].mtime = (long)st.st_mtime;
+		pic_n++;
+	}
+	closedir(d);
+}
+
+static int cmp_pic(const void *a, const void *b)
+{
+	const Pic *x = (const Pic *)a, *y = (const Pic *)b;
+	return y->mtime > x->mtime ? 1 : (y->mtime < x->mtime ? -1 : 0);   /* newest first */
+}
+
+static void pics_free(void)
+{
+	int i;
+	for (i = 0; i < MAX_PICS; i++) { free(pic_thumb[i]); pic_thumb[i] = 0; }
+	free(pic_full); pic_full = 0; pic_full_idx = -1;
+}
+
+static void pics_scan(int tab)
+{
+	int i;
+	pics_free();
+	pic_n = 0; pic_sel = 0; pic_tab = tab;
+	for (i = 0; i < 3; i++) if (bg_tab_dirs[tab][i]) pics_scan_dir(bg_tab_dirs[tab][i], 0);
+	qsort(pics, pic_n, sizeof(Pic), cmp_pic);
+	SLOG("[UI] %d pictures in %s", pic_n, bg_tab_names[tab]);
+}
+
+static int strip_first(void)
+{
+	int f = pic_sel - 2;
+	if (f > pic_n - 5) f = pic_n - 5;
+	if (f < 0) f = 0;
+	return f;
+}
+
+/* one slow step per frame (decoding a camera photo takes a moment): the selected picture first,
+   then the visible thumbnails. Returns 1 when something was decoded (redraw). */
+static int pics_work(void)
+{
+	int i, f;
+	if (screen != SCR_BG || !pic_n) return 0;
+	if (pic_full_idx != pic_sel) {
+		free(pic_full);
+		pic_full = mya_image_load565(pics[pic_sel].path, scr.w, scr.h);
+		pic_full_idx = pic_sel;
+		if (!pic_full) say("Không mở được ảnh này");
+		return 1;
+	}
+	f = strip_first();
+	for (i = 0; i < pic_n; i++)   /* keep memory small: only thumbnails near the strip */
+		if (pic_thumb[i] && (i < f - 5 || i > f + 10)) { free(pic_thumb[i]); pic_thumb[i] = 0; }
+	for (i = f; i < f + 5 && i < pic_n; i++)
+		if (!pic_thumb[i]) {
+			pic_thumb[i] = mya_image_load565(pics[i].path, U(124), U(92));
+			if (!pic_thumb[i]) pic_thumb[i] = (uint16_t *)calloc((size_t)U(124) * U(92), 2);   /* unreadable: grey box */
+			return 1;
+		}
+	return 0;
+}
+
+static void bg_use(void)
+{
+	if (!pic_full || pic_full_idx != pic_sel) return;
+	free(bg_px);
+	bg_px = pic_full; bg_w = scr.w; bg_h = scr.h; bg_tried = 1;
+	pic_full = 0; pic_full_idx = -1;
+	snprintf(bg_src, sizeof(bg_src), "%s", pics[pic_sel].path);
+	bg_cache_write(bg_px, bg_w, bg_h);
+	home_save();
+}
+
+static void bg_default(void)
+{
+	free(bg_px); bg_px = 0; bg_tried = 0;
+	bg_src[0] = 0;
+	remove(HOME_CACHE);
+	home_save();
+}
+
+/* ------------------------------------------------------------------ drawing helpers */
+
+static void draw_header(MyaCanvas *c, int on_image)
 {
 	int x = U(22);
 	if (logo.rgba) mya_image_draw(c, &logo, x, U(18), U(40), U(40), U(9));
 	x += U(52);
-	x += mya_text(c, MYA_SEMI, U(22), x, U(23), "MYA", C_INK, 0) + U(8);
-	mya_text(c, MYA_LIGHT, U(22), x, U(23), "Games", C_ORANGE, 0);
+	x += mya_text(c, MYA_SEMI, U(22), x, U(23), "MYA", on_image ? C_WHITE : C_INK, 0) + U(8);
+	mya_text(c, MYA_LIGHT, U(22), x, U(23), "Games", on_image ? MYA_RGB(0xFF, 0xB4, 0x9A) : C_ORANGE, 0);
+	/* settings: gear, top right */
+	mya_circle(c, c->w - U(41), U(39), U(19), on_image ? C_INK : C_FIELD, on_image ? 150 : 255);
+	if (on_image ? gear_w.rgba : gear_d.rgba) mya_image_draw(c, on_image ? &gear_w : &gear_d, c->w - U(52), U(28), U(22), U(22), 0);
+	hit(c->w - U(70), U(10), U(60), U(60), HIT_GEAR, 0);
 }
 
-static void draw_tabs(MyaCanvas *c, int y)
+static void draw_tabs_at(MyaCanvas *c, int x, int y, int cur, int kind, int n, const char **names)
 {
-	int i, x = U(22);
-	for (i = 0; i <= SYS_COUNT; i++) {
-		const char *t = tab_label(i);
+	int i;
+	for (i = 0; i < n; i++) {
+		const char *t = names ? names[i] : tab_label(i);
 		int w;
-		if (i == filter) w = pill(c, x, y, U(40), U(16), t, MYA_SEMI, U(16), C_INK, C_WHITE, 0);
+		if (i == cur) w = pill(c, x, y, U(40), U(16), t, MYA_SEMI, U(16), C_INK, C_WHITE, 0);
 		else { w = mya_text_width(MYA_LIGHT, U(16), t) + U(20); mya_text(c, MYA_LIGHT, U(16), x + U(10), y + U(9), t, C_GREY, 0); }
-		hit(x, y, w, U(40), HIT_TAB, i);
+		hit(x, y, w, U(40), kind, i);
 		x += w + U(6);
 	}
 }
 
+static void draw_tabs(MyaCanvas *c, int y) { draw_tabs_at(c, U(22), y, filter, HIT_TAB, SYS_COUNT + 1, 0); }
+
+/* the game the orange button plays */
+static MyaGame *nav_game(void)
+{
+	if (screen == SCR_HOME) return fav_game(fav_sel);
+	if (screen == SCR_PLAY || screen == SCR_LIB || screen == SCR_RECENT) return sel_game();
+	return last_played();
+}
+
+static void draw_play_triangle(MyaCanvas *c, int x, int y, int h, uint32_t rgb)
+{
+	int j;
+	for (j = 0; j < h; j++) {
+		int w = (j < h / 2 ? j : h - 1 - j) * 2 * 9 / 10;
+		if (w > 0) mya_rect(c, x, y + j, w, 1, rgb, 255);
+	}
+}
+
+/* bottom bar (mẫu A): Home · Play list · [Chơi / Chơi tiếp] · Thư viện · Gần đây */
 static void draw_nav(MyaCanvas *c)
 {
-	static const char *names[5] = { "Trang chủ", "Thư viện", "", "Gần đây", "Cài đặt" };
-	int i, y = c->h - U(70);
+	static const char *names[4] = { "Home", "Play list", "Thư viện", "Gần đây" };
+	static const int scr_of[4] = { SCR_HOME, SCR_PLAY, SCR_LIB, SCR_RECENT };
+	static const int cx_of[4] = { 72, 196, 524, 648 };
+	int i, y = c->h - U(70), active = screen == SCR_BG ? SCR_HOME : screen;
+	MyaGame *g = nav_game();
+	const char *label = g && g->last ? "Chơi tiếp" : "Chơi";
 	mya_rect(c, 0, y, c->w, U(70), C_WHITE, 255);
 	mya_rect(c, 0, y, c->w, 1 > U(1) ? 1 : U(1), C_LINE, 255);
-	for (i = 0; i < 5; i++) {
-		int cx = U(72 + i * 144);
-		if (i == 2) continue;
-		mya_text_center(c, i == screen ? MYA_SEMI : MYA_LIGHT, U(13), cx, y + U(26), names[i], i == screen ? C_INK : C_GREY, 0);
-		hit(cx - U(60), y, U(120), U(70), HIT_NAV, i);
+	for (i = 0; i < 4; i++) {
+		int on = scr_of[i] == active, cx = U(cx_of[i]);
+		mya_text_center(c, on ? MYA_SEMI : MYA_LIGHT, U(13), cx, y + U(26), names[i], on ? C_INK : C_GREY, 0);
+		hit(cx - U(60), y, U(120), U(70), HIT_NAV, scr_of[i]);
 	}
-	/* the one play button: the selected game, "CHƠI" if never played, "CHƠI TIẾP" otherwise */
+	/* the one play button: rounded rectangle in the middle */
 	{
-		MyaGame *g = nav_game();
-		mya_circle(c, U(360), c->h - U(65), U(43), C_HALO, 255);
-		mya_circle(c, U(360), c->h - U(65), U(37), C_ORANGE, 255);
-		if (g && g->last) {
-			mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(84), "CHƠI", C_WHITE, 0);
-			mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(66), "TIẾP", C_WHITE, 0);
-		} else mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(75), "CHƠI", C_WHITE, 0);
-		hit(U(316), c->h - U(110), U(88), U(90), HIT_READ, 0);
+		int bw = U(170), bh = U(50), bx = U(360) - bw / 2, by = y + (U(70) - bh) / 2;
+		int tw = mya_text_width(MYA_SEMI, U(16), label), th = U(14), gx;
+		mya_shadow(c, bx, by, bw, bh, U(14), U(6), 50);
+		mya_round(c, bx, by, bw, bh, U(14), C_ORANGE, 255);
+		gx = bx + (bw - (th * 9 / 10 + U(10) + tw)) / 2;
+		draw_play_triangle(c, gx, by + (bh - th) / 2, th, C_WHITE);
+		mya_text(c, MYA_SEMI, U(16), gx + th * 9 / 10 + U(10), by + (bh - U(16) * 13 / 10) / 2, label, C_WHITE, 0);
+		hit(bx - U(6), y, bw + U(12), U(70), HIT_READ, 0);
 	}
 }
 
@@ -419,7 +724,7 @@ static void draw_card(MyaCanvas *c, MyaGame *g, int x, int y, int w, int h, int 
 			mya_rect(c, x + i, y + h * 58 / 100, U(8), h * 42 / 100 - r / 2, C_WHITE, 26);
 		if (big) mya_text_center(c, MYA_SEMI, h / 8, x + w / 2, y + h * 34 / 100, ms->label, C_WHITE, w - U(20));
 	}
-	if (g->saved && big) pill(c, x + U(12), y + U(12), U(26), U(10), "Đã lưu", MYA_SEMI, U(12), MYA_RGB(0x2A, 0x2A, 0x30), C_WHITE, 0);
+	if (g->saved && big && h > U(250)) pill(c, x + U(12), y + U(12), U(26), U(10), "Đã lưu", MYA_SEMI, U(12), MYA_RGB(0x2A, 0x2A, 0x30), C_WHITE, 0);
 }
 
 static const char *library_empty_title(void)
@@ -427,14 +732,90 @@ static const char *library_empty_title(void)
 	return mya_lib_count() ? "Không có game ở mục này" : "Chưa có game nào";
 }
 
+static void game_sub(const MyaGame *g, char *sub, int n)
+{
+	if (g->secs) { char t[32]; fmt_time(g->secs, t, sizeof(t)); snprintf(sub, n, "%s%s", g->saved ? "Đã lưu · " : "", t); }
+	else snprintf(sub, n, "Chưa chơi");
+}
+
+/* ------------------------------------------------------------------ screens */
+
 static void render_home(MyaCanvas *c)
+{
+	int i, j, x, y;
+	char t[64];
+	time_t now = time(0);
+	struct tm tmv;
+	bg_load(c->w, c->h);
+	if (bg_px) mya_blit565_cover(c, bg_px, bg_w, bg_h, 0, 0, c->w, c->h, 0);
+	else mya_round_vgrad(c, 0, 0, c->w, c->h, 0, MYA_RGB(0x6B, 0x4F, 0xD8), MYA_RGB(0xEE, 0x52, 0x23));
+	for (j = 0; j < U(250); j += 2)   /* dark top for the white text */
+		mya_rect(c, 0, j, c->w, 2, MYA_RGB(10, 10, 20), 150 * (U(250) - j) / U(250));
+	draw_header(c, 1);
+
+	localtime_r(&now, &tmv);
+	mya_text(c, MYA_LIGHT, U(14), U(26), U(92), tmv.tm_hour < 11 ? "Chào buổi sáng" : (tmv.tm_hour < 18 ? "Chào buổi chiều" : "Chào buổi tối"), C_WHITE, 0);
+	mya_text(c, MYA_SEMI, U(30), U(26), U(112), "Góc game của Mya", C_WHITE, U(660));
+	{   /* Đổi ảnh nền */
+		int w = mya_text_width(MYA_SEMI, U(14), "Đổi ảnh nền") + U(36);
+		mya_round(c, U(24), U(176), w, U(40), U(20), C_INK, 160);
+		mya_text(c, MYA_SEMI, U(14), U(24) + U(18), U(176) + (U(40) - U(14) * 13 / 10) / 2, "Đổi ảnh nền", C_WHITE, 0);
+		hit(U(24), U(170), w, U(52), HIT_BGBTN, 0);
+	}
+
+	/* favourites card */
+	mya_round(c, U(20), U(300), U(680), U(326), U(26), C_WHITE, 242);
+	snprintf(t, sizeof(t), "Game yêu thích · %d/%d", fav_count(), FAVS);
+	mya_circle(c, U(48), U(330), U(6), C_ORANGE, 255);
+	mya_text(c, MYA_SEMI, U(18), U(62), U(318), t, C_INK, 0);
+	{
+		const char *e = fav_edit ? "Xong" : "Sửa";
+		int w = mya_text_width(MYA_REGULAR, U(14), e);
+		mya_text(c, MYA_REGULAR, U(14), U(678) - w, U(321), e, C_ORANGE, 0);
+		hit(U(678) - w - U(24), U(304), w + U(40), U(48), HIT_FEDIT, 0);
+	}
+	for (i = 0; i < FAVS; i++) {
+		MyaGame *g = fav_game(i);
+		x = U(42 + i * 160); y = U(358);
+		if (g) {
+			char sub[64], num[4];
+			if (i == fav_sel && !fav_edit) mya_round(c, x - U(4), y - U(4), U(154), U(204), U(17), C_ORANGE, 255);
+			draw_card(c, g, x, y, U(146), U(196), U(14), 1, 0);
+			snprintf(num, sizeof(num), "%d", i + 1);
+			mya_text(c, MYA_SEMI, U(24), x + U(10), y + U(4), num, C_WHITE, 0);
+			mya_text(c, MYA_REGULAR, U(13), x, y + U(204), g->name, C_INK, U(146));
+			game_sub(g, sub, sizeof(sub));
+			mya_text(c, MYA_LIGHT, U(12), x, y + U(223), sub, C_GREY, U(146));
+			hit(x, y, U(146), U(244), HIT_FAV, i);
+			if (fav_edit) {   /* × to remove */
+				mya_circle(c, x + U(128), y + U(18), U(14), C_INK, 220);
+				mya_text_center(c, MYA_SEMI, U(16), x + U(128), y + U(7), "×", C_WHITE, 0);
+				hit(x + U(96), y, U(50), U(50), HIT_FDEL, i);
+			}
+		} else {
+			mya_round(c, x, y, U(146), U(196), U(14), MYA_RGB(0xCF, 0xCF, 0xD6), 255);
+			mya_round(c, x + U(2), y + U(2), U(142), U(192), U(12), MYA_RGB(0xFA, 0xFA, 0xFB), 255);
+			mya_text_center(c, MYA_LIGHT, U(30), x + U(73), y + U(56), "+", C_GREY, 0);
+			mya_text_center(c, MYA_LIGHT, U(14), x + U(73), y + U(104), "Gắn game", C_GREY, 0);
+			hit(x, y, U(146), U(244), HIT_FAV, i);
+		}
+	}
+}
+
+static void render_play(MyaCanvas *c)
 {
 	MyaGame *g;
 	char a[64], b[64], line[200];
 	int k;
 	draw_tabs(c, U(76));
 	if (!list_n) {
-		mya_text(c, MYA_SEMI, U(24), U(40), U(150), library_empty_title(), C_INK, U(640));
+		int y = U(150);
+		mya_text(c, MYA_SEMI, U(24), U(40), y, library_empty_title(), C_INK, U(640)); y += U(50);
+		if (!mya_lib_count()) {
+			mya_text(c, MYA_LIGHT, U(15), U(40), y, "Chép game vào misc/roms trong bộ nhớ máy hoặc thẻ nhớ:", C_SOFT, U(640)); y += U(30);
+			mya_text(c, MYA_LIGHT, U(15), U(40), y, "gba (.gba)  ·  gbc (.gb .gbc)  ·  nes (.nes)", C_SOFT, U(640)); y += U(26);
+			mya_text(c, MYA_LIGHT, U(15), U(40), y, "snes (.smc .sfc)  ·  sega (.md .gen .bin .sms .gg)", C_SOFT, U(640));
+		}
 		return;
 	}
 	/* neighbours peek in from the edges, the current game in the middle */
@@ -446,18 +827,17 @@ static void render_home(MyaCanvas *c)
 	}
 	g = mya_lib_game(list[home_cur]);
 	draw_card(c, g, U(236), U(130), U(248), U(346), U(22), 1, 1);
-	hit(U(236), U(130), U(248), U(346), HIT_CARD, 0);
 	{   /* title + badge */
 		int tw = mya_text_width(MYA_SEMI, U(22), g->name), bw = mya_text_width(MYA_SEMI, U(12), mya_systems[g->sys].label) + U(20), x;
 		if (tw > U(560)) tw = U(560);
 		x = U(360) - (tw + U(10) + bw) / 2;
-		mya_text(c, MYA_SEMI, U(22), x, U(490), g->name, C_INK, U(560));
-		pill(c, x + tw + U(10), U(494), U(24), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
+		mya_text(c, MYA_SEMI, U(22), x, U(500), g->name, C_INK, U(560));
+		pill(c, x + tw + U(10), U(504), U(24), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
 	}
 	fmt_when(g->last, a, sizeof(a));
 	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  •  %s%s", a, b, g->saved ? "  •  Có bản lưu" : ""); }
 	else snprintf(line, sizeof(line), "%s", a);
-	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(528), line, C_GREY, U(660));
+	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(540), line, C_GREY, U(660));
 }
 
 static void render_grid(MyaCanvas *c, int top_y)
@@ -478,8 +858,7 @@ static void render_grid(MyaCanvas *c, int top_y)
 		draw_card(c, g, x, y, U(158), U(206), U(14), 0, 0);
 		mya_text_center(c, MYA_SEMI, U(15), x + U(79), y + U(88), mya_systems[g->sys].label, C_WHITE, U(150));
 		mya_text(c, MYA_REGULAR, U(13), x, y + U(214), g->name, C_INK, U(158));
-		if (g->secs) { char t[32]; fmt_time(g->secs, t, sizeof(t)); snprintf(sub, sizeof(sub), "%s%s", g->saved ? "Đã lưu · " : "", t); }
-		else snprintf(sub, sizeof(sub), "Chưa chơi");
+		game_sub(g, sub, sizeof(sub));
 		mya_text(c, MYA_LIGHT, U(12), x, y + U(234), sub, C_GREY, U(158));
 		hit(x, y, U(158), U(250), HIT_CELL, i);
 	}
@@ -531,10 +910,95 @@ static void render_settings(MyaCanvas *c)
 	y += U(34);
 	mya_text(c, MYA_SEMI, U(16), U(22), y, "Phím", C_INK, 0);
 	y += U(26);
-	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Menu: Q / P đổi tab · A / D chọn · Enter chơi · 1-4 đổi màn · F tìm", C_SOFT, U(676)); y += U(22);
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Menu: 1-5 đổi màn · Q / P đổi tab · A / D chọn · Enter chơi · F tìm · K quay lại", C_SOFT, U(676)); y += U(22);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W A S D · L = A · K = B · O / I = X / Y · Q / P = L / R", C_SOFT, U(676)); y += U(22);
-	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Space = Start · Enter = Select · Z lưu · X tải · 1-5 ô lưu · 0 về menu", C_SOFT, U(676)); y += U(34);
-	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Games 2.0 · gpSP, Gambatte, FCEUmm, Snes9x 2010, Genesis Plus GX · font Be Vietnam Pro (OFL)", MYA_RGB(0xB0, 0xB0, 0xB6), U(676));
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Space = Start · Enter = Select · Z lưu · X tải · chạm “Về menu” để thoát", C_SOFT, U(676)); y += U(34);
+	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Games 2.1 · gpSP, Gambatte, FCEUmm, Snes9x 2010, Genesis Plus GX · font Be Vietnam Pro (OFL)", MYA_RGB(0xB0, 0xB0, 0xB6), U(676));
+}
+
+static void render_bg(MyaCanvas *c)
+{
+	int i, f, x, y = U(176);
+	char t[64];
+	mya_text(c, MYA_SEMI, U(22), U(26), U(78), "Chọn ảnh nền", C_INK, 0);
+	draw_tabs_at(c, U(22), U(118), pic_tab, HIT_BTAB, 4, bg_tab_names);
+	if (!pic_n) {
+		mya_round(c, U(22), y, U(676), U(250), U(18), C_FIELD, 255);
+		mya_text_center(c, MYA_LIGHT, U(15), U(360), y + U(100), "Không có ảnh JPG / PNG trong thư mục này", C_GREY, U(640));
+	} else {
+		mya_round(c, U(18), y - U(4), U(684), U(258), U(21), C_ORANGE, 255);
+		if (pic_full && pic_full_idx == pic_sel) mya_blit565_cover(c, pic_full, scr.w, scr.h, U(22), y, U(676), U(250), U(18));
+		else {
+			mya_round(c, U(22), y, U(676), U(250), U(18), C_FIELD, 255);
+			mya_text_center(c, MYA_LIGHT, U(15), U(360), y + U(110), "Đang mở ảnh…", C_GREY, 0);
+		}
+		{
+			const char *nm = strrchr(pics[pic_sel].path, '/');
+			snprintf(t, sizeof(t), "%d / %d  ·  %s", pic_sel + 1, pic_n, nm ? nm + 1 : pics[pic_sel].path);
+			i = mya_text_width(MYA_REGULAR, U(12), t) + U(24);
+			if (i > U(400)) i = U(400);
+			mya_round(c, U(684) - i, y + U(206), i, U(30), U(15), C_INK, 160);
+			mya_text(c, MYA_REGULAR, U(12), U(684) - i + U(12), y + U(212), t, C_WHITE, i - U(24));
+		}
+		f = strip_first();
+		for (i = f; i < f + 5 && i < pic_n; i++) {
+			x = U(22 + (i - f) * 134);
+			if (i == pic_sel) mya_round(c, x - U(3), U(439), U(130), U(98), U(14), C_ORANGE, 255);
+			if (pic_thumb[i]) mya_blit565_cover(c, pic_thumb[i], U(124), U(92), x, U(442), U(124), U(92), U(12));
+			else mya_round(c, x, U(442), U(124), U(92), U(12), C_FIELD, 255);
+			hit(x, U(436), U(124), U(104), HIT_BTHUMB, i);
+		}
+	}
+	pill(c, U(22), U(556), U(48), U(10), "Dùng ảnh này", MYA_SEMI, U(16), pic_n ? C_INK : C_FIELD, pic_n ? C_WHITE : C_GREY, U(330));
+	hit(U(22), U(550), U(330), U(60), HIT_BUSE, 0);
+	pill(c, U(368), U(556), U(48), U(10), "Ảnh mặc định", MYA_REGULAR, U(16), C_FIELD, C_SOFT, U(330));
+	hit(U(368), U(550), U(330), U(60), HIT_BDEF, 0);
+}
+
+static void render_sheet(MyaCanvas *c)
+{
+	static const char *tabs[SYS_COUNT + 1];
+	int i, vis, y, top = U(110);
+	char t[64];
+	nhits = 0;   /* the sheet takes all touches; a tap above it closes it */
+	hit(0, 0, c->w, c->h, HIT_SCLOSE, 0);
+	for (i = 0; i <= SYS_COUNT; i++) tabs[i] = tab_label(i);
+	mya_rect(c, 0, 0, c->w, c->h, MYA_RGB(10, 10, 20), 140);
+	mya_round(c, 0, top, c->w, c->h - top + U(40), U(26), C_WHITE, 255);
+	hit(0, top, c->w, c->h - top, HIT_SNOP, 0);
+	mya_round(c, U(332), top + U(14), U(56), U(5), U(3), MYA_RGB(0xD8, 0xD8, 0xDE), 255);
+	snprintf(t, sizeof(t), "Gắn game vào ô %d", sheet_slot + 1);
+	mya_text(c, MYA_SEMI, U(20), U(26), top + U(34), t, C_INK, 0);
+	i = mya_text_width(MYA_LIGHT, U(14), "Đóng");
+	mya_text(c, MYA_LIGHT, U(14), U(694) - i, top + U(38), "Đóng", C_GREY, 0);
+	hit(U(694) - i - U(30), top + U(20), i + U(50), U(50), HIT_SCLOSE, 0);
+	draw_tabs_at(c, U(26), top + U(78), sheet_filter, HIT_STAB, SYS_COUNT + 1, tabs);
+	vis = sheet_rows_visible();
+	sheet_clamp();
+	y = U(214) + U(20);
+	if (!sheet_n) mya_text(c, MYA_LIGHT, U(15), U(26), y + U(10), "Không có game ở mục này", C_GREY, 0);
+	for (i = sheet_top; i < sheet_n && i < sheet_top + vis; i++, y += U(64)) {
+		MyaGame *g = mya_lib_game(sheet_list[i]);
+		const MyaSystem *ms = &mya_systems[g->sys];
+		char sub[64];
+		int bw, bx;
+		if (y + U(64) > c->h) break;
+		if (i == sheet_sel) mya_rect(c, 0, y, c->w, U(64), MYA_RGB(0xFF, 0xF3, 0xEE), 255);
+		else mya_rect(c, U(26), y + U(63), U(668), 1, MYA_RGB(0xEE, 0xEE, 0xF1), 255);
+		draw_card(c, g, U(26), y + U(6), U(40), U(52), U(8), 0, 0);
+		mya_text(c, MYA_REGULAR, U(16), U(82), y + U(10), g->name, C_INK, U(420));
+		game_sub(g, sub, sizeof(sub));
+		mya_text(c, MYA_LIGHT, U(12), U(82), y + U(36), sub, C_GREY, U(420));
+		bx = U(694);
+		if (i == sheet_sel) {
+			bw = pill(c, bx - U(80), y + U(15), U(34), U(16), "Gắn", MYA_SEMI, U(13), C_INK, C_WHITE, U(80));
+			hit(bx - U(90), y, U(100), U(64), HIT_SPIN, i);
+			bx -= bw + U(10);
+		}
+		bw = mya_text_width(MYA_SEMI, U(11), ms->label) + U(18);
+		pill(c, bx - bw, y + U(21), U(22), U(9), ms->label, MYA_SEMI, U(11), ms->badge, C_WHITE, 0);
+		hit(0, y, i == sheet_sel ? c->w - U(100) : c->w, U(64), HIT_SROW, i);
+	}
 }
 
 static void render(int in_game)
@@ -542,29 +1006,27 @@ static void render(int in_game)
 	MyaCanvas *c = &scr;
 	nhits = 0;
 	mya_clear(c, C_WHITE);
-	draw_header(c);
+	if (screen != SCR_HOME) draw_header(c, 0);
 	switch (screen) {
-	case SCR_HOME:
-		render_home(c);
-		if (!list_n) {
-			int y = U(200);
-			mya_text(c, MYA_LIGHT, U(15), U(40), y, "Chép game vào misc/roms trong bộ nhớ máy hoặc thẻ nhớ:", C_SOFT, U(640)); y += U(30);
-			mya_text(c, MYA_LIGHT, U(15), U(40), y, "gba (.gba)  ·  gbc (.gb .gbc)  ·  nes (.nes)", C_SOFT, U(640)); y += U(26);
-			mya_text(c, MYA_LIGHT, U(15), U(40), y, "snes (.smc .sfc)  ·  sega (.md .gen .bin .sms .gg)", C_SOFT, U(640));
-		}
-		break;
+	case SCR_HOME: render_home(c); break;
+	case SCR_PLAY: render_play(c); break;
 	case SCR_LIB: render_library(c); break;
 	case SCR_RECENT: render_recent(c); break;
+	case SCR_BG: render_bg(c); break;
 	default: render_settings(c); break;
 	}
+	if (in_game) {
+		const char *t = "K quay lại game";
+		mya_text(c, MYA_LIGHT, U(12), c->w - U(76) - mya_text_width(MYA_LIGHT, U(12), t), U(32), t, screen == SCR_HOME ? C_WHITE : C_GREY, 0);
+	}
+	draw_nav(c);
+	if (sheet_slot >= 0) render_sheet(c);
 	if (toast[0] && SDL_GetTicks() < toast_until) {
 		int tw = mya_text_width(MYA_REGULAR, U(14), toast) + U(36);
 		if (tw > U(680)) tw = U(680);
 		mya_round(c, (c->w - tw) / 2, c->h - U(150), tw, U(40), U(20), C_INK, 235);
 		mya_text_center(c, MYA_REGULAR, U(14), c->w / 2, c->h - U(140), toast, C_WHITE, U(640));
 	}
-	if (in_game) mya_text(c, MYA_LIGHT, U(12), c->w - U(170), U(30), "K quay lại game", C_GREY, 0);
-	draw_nav(c);
 }
 
 /* GBA leaving its game (0 pressed in gpSP): record play time + a picture for the card */
@@ -611,27 +1073,41 @@ static int play(MyaGame *g, char *out)
 
 static void set_screen(int s)
 {
-	if (s == 2) return;
+	if (screen == SCR_BG && s != SCR_BG) pics_free();
+	if (s == SCR_BG) pics_scan(pic_tab);
+	if (s != SCR_HOME) fav_edit = 0;
 	screen = s;
 	searching = 0;
 	lib_top_row = 0;
 	build_list();
 }
 
+static void play_button(char *out, int *result)
+{
+	MyaGame *g = nav_game();
+	if (g) { if (play(g, out)) *result = 1; }
+	else if (screen == SCR_HOME) say(fav_count() ? "Chạm một game yêu thích để chọn" : "Chạm ô “Gắn game” để thêm game yêu thích");
+	else say("Chưa có game nào để chơi");
+}
+
 /* Shows the game list; returns 1 with out[] = a GBA game to run in gpSP, 0 = back to the game. */
 int gba10_pick_rom(char *out, int in_game)
 {
-	int result = -1, dirty = 1, sw, sh;
+	int result = -1, dirty = 1, sw, sh, drag = 0, down = 0;
 	u32 last_draw = 0;
 	SDL_Event ev;
 
 	out[0] = 0;
 	ui_init();
+	if (!gear_w.rgba) { mya_image_load(&gear_w, native_path("ic_gear_w.png")); mya_image_load(&gear_d, native_path("ic_gear_d.png")); }
 	if (in_game) gba_session_end();
 	video_get_screen(&sw, &sh);
 	K = sw / 720.0f;
 	mya_canvas_alloc(&scr, sw, sh);
 	mya_lib_scan();
+	home_load();
+	if (screen == SCR_BG) set_screen(SCR_HOME);
+	sheet_slot = -1;
 	build_list();
 	SDL_EnableUNICODE(1);
 	SDL_PauseAudio(1);
@@ -652,50 +1128,97 @@ int gba10_pick_rom(char *out, int in_game)
 					lib_sel = 0; build_list();
 					continue;
 				}
-				if (k == SDLK_q) { filter = (filter + SYS_COUNT) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
+				if (sheet_slot >= 0) {   /* "Gắn game" sheet */
+					if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) sheet_slot = -1;
+					else if (k == SDLK_w || k == SDLK_UP) { if (sheet_sel > 0) sheet_sel--; }
+					else if (k == SDLK_s || k == SDLK_DOWN) { if (sheet_sel < sheet_n - 1) sheet_sel++; }
+					else if (k == SDLK_q) { sheet_filter = (sheet_filter + SYS_COUNT) % (SYS_COUNT + 1); sheet_sel = sheet_top = 0; sheet_build(); }
+					else if (k == SDLK_p) { sheet_filter = (sheet_filter + 1) % (SYS_COUNT + 1); sheet_sel = sheet_top = 0; sheet_build(); }
+					else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) sheet_pin();
+					continue;
+				}
+				if (k == SDLK_1) set_screen(SCR_HOME);
+				else if (k == SDLK_2) set_screen(SCR_PLAY);
+				else if (k == SDLK_3) set_screen(SCR_LIB);
+				else if (k == SDLK_4) set_screen(SCR_RECENT);
+				else if (k == SDLK_5) set_screen(SCR_SET);
+				else if (screen == SCR_HOME) {
+					if (k == SDLK_a || k == SDLK_LEFT) { if (fav_sel > 0) fav_sel--; }
+					else if (k == SDLK_d || k == SDLK_RIGHT) { if (fav_sel < FAVS - 1) fav_sel++; }
+					else if (k == SDLK_e) fav_edit = !fav_edit;
+					else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
+						if (fav_game(fav_sel) && !fav_edit) play_button(out, &result); else sheet_open(fav_sel);
+					}
+					else if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) { if (fav_edit) fav_edit = 0; else if (in_game) result = 0; }
+				}
+				else if (screen == SCR_BG) {
+					if (k == SDLK_a || k == SDLK_LEFT) { if (pic_sel > 0) pic_sel--; }
+					else if (k == SDLK_d || k == SDLK_RIGHT) { if (pic_sel < pic_n - 1) pic_sel++; }
+					else if (k == SDLK_q) pics_scan((pic_tab + 3) % 4);
+					else if (k == SDLK_p) pics_scan((pic_tab + 1) % 4);
+					else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
+						if (pic_full && pic_full_idx == pic_sel) { bg_use(); set_screen(SCR_HOME); say("Đã đổi ảnh nền"); }
+					}
+					else if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) set_screen(SCR_HOME);
+				}
+				else if (k == SDLK_q) { filter = (filter + SYS_COUNT) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_p) { filter = (filter + 1) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
-				else if (k == SDLK_1) set_screen(SCR_HOME);
-				else if (k == SDLK_2) set_screen(SCR_LIB);
-				else if (k == SDLK_3) set_screen(SCR_RECENT);
-				else if (k == SDLK_4) set_screen(SCR_SET);
 				else if (k == SDLK_f && screen == SCR_LIB) searching = 1;
-				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_HOME) { if (home_cur > 0) home_cur--; } else if (grid && lib_sel > 0) lib_sel--; }
-				else if (k == SDLK_d || k == SDLK_RIGHT) { if (screen == SCR_HOME) { if (home_cur < list_n - 1) home_cur++; } else if (grid && lib_sel < list_n - 1) lib_sel++; }
+				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_PLAY) { if (home_cur > 0) home_cur--; } else if (grid && lib_sel > 0) lib_sel--; }
+				else if (k == SDLK_d || k == SDLK_RIGHT) { if (screen == SCR_PLAY) { if (home_cur < list_n - 1) home_cur++; } else if (grid && lib_sel < list_n - 1) lib_sel++; }
 				else if (k == SDLK_w || k == SDLK_UP) { if (grid && lib_sel >= 4) lib_sel -= 4; }
 				else if (k == SDLK_s || k == SDLK_DOWN) { if (grid && lib_sel + 4 < list_n) lib_sel += 4; }
 				else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
-					if (screen != SCR_SET && play(sel_game(), out)) result = 1;
+					if (screen != SCR_SET) play_button(out, &result);
 				}
 				else if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) { if (in_game) result = 0; }
 			}
+			else if (ev.type == SDL_MOUSEBUTTONUP) { down = 0; }
+			else if (ev.type == SDL_MOUSEMOTION && down && sheet_slot >= 0) {   /* drag the sheet's list */
+				drag += ev.motion.yrel;
+				while (drag <= -U(64)) { drag += U(64); if (sheet_top < sheet_n - sheet_rows_visible()) { sheet_top++; if (sheet_sel < sheet_top) sheet_sel = sheet_top; dirty = 1; } }
+				while (drag >= U(64)) { drag -= U(64); if (sheet_top > 0) { sheet_top--; if (sheet_sel >= sheet_top + sheet_rows_visible()) sheet_sel = sheet_top + sheet_rows_visible() - 1; dirty = 1; } }
+			}
 			else if (ev.type == SDL_MOUSEBUTTONDOWN) {
 				int i, x = ev.button.x, y = ev.button.y;
-				dirty = 1;
+				dirty = 1; down = 1; drag = 0;
 				for (i = nhits - 1; i >= 0; i--) {
 					Hit *h = &hits[i];
 					if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
 					switch (h->kind) {
 					case HIT_TAB: filter = h->val; home_cur = lib_sel = lib_top_row = 0; build_list(); break;
 					case HIT_NAV: set_screen(h->val); break;
+					case HIT_GEAR: set_screen(SCR_SET); break;
 					case HIT_SEARCH: searching = !searching; break;
-					case HIT_PLAY: if (play(sel_game(), out)) result = 1; break;
-					case HIT_READ: {   /* orange button: the selected game */
-						MyaGame *g = nav_game();
-						if (!g) say("Chưa có game nào để chơi");
-						else if (play(g, out)) result = 1;
-						break;
-					}
+					case HIT_READ: play_button(out, &result); break;
 					case HIT_CARD:   /* a tap on a cover never starts the game: only the Chơi button does */
-						if (h->val == 0) { /* centre cover: nothing, the orange button plays */ }
-						else { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
+						if (h->val != 0) { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
 						break;
-					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Trang chủ */
+					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Play list */
 						if (lib_sel == h->val && list_n) {
 							int gi = list[lib_sel], j;
-							set_screen(SCR_HOME);
+							set_screen(SCR_PLAY);
 							for (j = 0; j < list_n; j++) if (list[j] == gi) home_cur = j;
 						} else lib_sel = h->val;
 						break;
+					case HIT_FAV:
+						if (!fav_game(h->val) || fav_edit) sheet_open(h->val);
+						else fav_sel = h->val;
+						break;
+					case HIT_FDEL: fav_key[h->val][0] = 0; home_save(); break;
+					case HIT_FEDIT: fav_edit = !fav_edit; break;
+					case HIT_BGBTN: set_screen(SCR_BG); break;
+					case HIT_SCLOSE: sheet_slot = -1; break;
+					case HIT_SNOP: break;
+					case HIT_STAB: sheet_filter = h->val; sheet_sel = sheet_top = 0; sheet_build(); break;
+					case HIT_SROW: if (sheet_sel == h->val) sheet_pin(); else sheet_sel = h->val; break;
+					case HIT_SPIN: sheet_sel = h->val; sheet_pin(); break;
+					case HIT_BTAB: pics_scan(h->val); break;
+					case HIT_BTHUMB: pic_sel = h->val; break;
+					case HIT_BUSE:
+						if (pic_n && pic_full && pic_full_idx == pic_sel) { bg_use(); set_screen(SCR_HOME); say("Đã đổi ảnh nền"); }
+						break;
+					case HIT_BDEF: bg_default(); set_screen(SCR_HOME); say("Đã dùng ảnh nền mặc định"); break;
 					}
 					break;
 				}
@@ -711,10 +1234,13 @@ int gba10_pick_rom(char *out, int in_game)
 			SDL_GL_SwapBuffers();
 			last_draw = SDL_GetTicks();
 			dirty = 0;
+			if (pics_work()) dirty = 1;   /* background picker: decode the next picture after showing the frame */
 		} else SDL_Delay(16);
 	}
 
 	SDL_EnableUNICODE(0);
+	if (screen == SCR_BG) set_screen(SCR_HOME);
+	sheet_slot = -1;
 	if (result == 1) SLOG("[UI] GBA game: %s", out);
 	/* back to the paused GBA game: a core game played meanwhile replaced the panel's title / system,
 	   and gba_session_end() stopped the clock - restore both */

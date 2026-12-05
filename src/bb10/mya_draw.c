@@ -11,6 +11,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG          /* Home background photos */
 #define STBI_NO_STDIO_FAILURE_STRINGS
 #include "stb_image.h"
 
@@ -297,4 +298,45 @@ void mya_blit565_cover(MyaCanvas *c, const uint16_t *src, int sw, int sh, int x,
 			else blend(&c->px[yy * c->w + xx], MYA_RGB(((p >> 11) & 31) << 3, ((p >> 5) & 63) << 2, (p & 31) << 3), cv);
 		}
 	}
+}
+
+/* JPG / PNG file -> w x h RGB565, scaled to cover (centre crop), averaged over up to 4x4 source
+   pixels per output pixel (camera photos are shrunk 5-10x). NULL if unreadable / no memory. */
+uint16_t *mya_image_load565(const char *path, int w, int h)
+{
+	int iw, ih, n, i, j;
+	float s, cw, ch, ox, oy;
+	uint8_t *rgb;
+	uint16_t *out;
+	if (w <= 0 || h <= 0) return 0;
+	rgb = stbi_load(path, &iw, &ih, &n, 3);
+	if (!rgb) return 0;
+	out = (uint16_t *)malloc((size_t)w * h * 2);
+	if (!out) { stbi_image_free(rgb); return 0; }
+	s = (float)w / iw; if ((float)h / ih > s) s = (float)h / ih;
+	cw = w / s; ch = h / s;
+	ox = (iw - cw) / 2; oy = (ih - ch) / 2;
+	for (j = 0; j < h; j++) {
+		int y0 = (int)(oy + j * ch / h), y1 = (int)(oy + (j + 1) * ch / h), ys;
+		if (y1 <= y0) y1 = y0 + 1;
+		if (y1 > ih) y1 = ih;
+		if (y0 >= ih) y0 = ih - 1;
+		ys = (y1 - y0 + 3) / 4; if (ys < 1) ys = 1;
+		for (i = 0; i < w; i++) {
+			int x0 = (int)(ox + i * cw / w), x1 = (int)(ox + (i + 1) * cw / w), xs, sx, sy, r = 0, g = 0, b = 0, k = 0;
+			if (x1 <= x0) x1 = x0 + 1;
+			if (x1 > iw) x1 = iw;
+			if (x0 >= iw) x0 = iw - 1;
+			xs = (x1 - x0 + 3) / 4; if (xs < 1) xs = 1;
+			for (sy = y0; sy < y1; sy += ys)
+				for (sx = x0; sx < x1; sx += xs) {
+					const uint8_t *p = rgb + ((size_t)sy * iw + sx) * 3;
+					r += p[0]; g += p[1]; b += p[2]; k++;
+				}
+			if (!k) k = 1;
+			out[(size_t)j * w + i] = pack565(r / k, g / k, b / k);
+		}
+	}
+	stbi_image_free(rgb);
+	return out;
 }

@@ -29,5 +29,7 @@ int  mya_image_load(MyaImage *img, const char *path);
 void mya_image_draw(MyaCanvas *c, const MyaImage *img, int x, int y, int w, int h, int radius);
 /* RGB565 picture (game screenshot) scaled to cover w x h, nearest neighbour, rounded corners */
 void mya_blit565_cover(MyaCanvas *c, const uint16_t *src, int sw, int sh, int x, int y, int w, int h, int radius);
+/* JPG / PNG file scaled to cover w x h (centre crop) as RGB565 (malloc, caller frees); NULL on failure */
+uint16_t *mya_image_load565(const char *path, int w, int h);
 
 #endif
