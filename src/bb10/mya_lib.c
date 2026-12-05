@@ -85,36 +85,60 @@ static void scan_dir(const char *dir, int sys)
 	closedir(d);
 }
 
+/* stats lines of games not in the current scan (SD card unmounted, file moved): written back
+   unchanged so they are not lost */
+static char *stats_extra;
+static size_t stats_extra_len;
+
+static void extra_add(const char *line)
+{
+	size_t n = strlen(line);
+	char *p = (char *)realloc(stats_extra, stats_extra_len + n + 2);
+	if (!p) return;
+	stats_extra = p;
+	memcpy(stats_extra + stats_extra_len, line, n);
+	stats_extra_len += n;
+	if (!n || line[n - 1] != '\n') stats_extra[stats_extra_len++] = '\n';
+	stats_extra[stats_extra_len] = 0;
+}
+
 static void stats_load(void)
 {
 	FILE *f = fopen(STATS, "r");
-	char line[640];
+	char line[640], orig[640];
+	free(stats_extra); stats_extra = 0; stats_extra_len = 0;
 	if (!f) return;
 	while (fgets(line, sizeof(line), f)) {
 		char *t1 = strchr(line, '\t'), *t2, *t3;
-		int i;
+		int i, found = 0;
 		if (!t1) continue;
+		memcpy(orig, line, sizeof(orig));
 		*t1++ = 0;
 		t2 = strchr(t1, '\t'); if (!t2) continue; *t2++ = 0;
 		t3 = strchr(t2, '\t'); if (!t3) continue; *t3++ = 0;
 		for (i = 0; i < ngames; i++)
 			if (!strcmp(games[i].key, line)) {
 				games[i].last = atol(t1); games[i].secs = atol(t2); games[i].saved = atoi(t3);
+				found = 1;
 				break;
 			}
+		if (!found) extra_add(orig);
 	}
 	fclose(f);
 }
 
 static void stats_save(void)
 {
-	FILE *f = fopen(STATS, "w");
-	int i;
+	FILE *f = fopen(STATS ".tmp", "w");
+	int i, ok;
 	if (!f) return;
 	for (i = 0; i < ngames; i++)
 		if (games[i].last || games[i].secs || games[i].saved)
 			fprintf(f, "%s\t%ld\t%ld\t%d\n", games[i].key, games[i].last, games[i].secs, games[i].saved);
-	fclose(f);
+	if (stats_extra_len) fwrite(stats_extra, 1, stats_extra_len, f);
+	ok = !ferror(f);
+	if (fclose(f) != 0) ok = 0;
+	if (ok) rename(STATS ".tmp", STATS); else remove(STATS ".tmp");
 }
 
 static int cmp_game(const void *a, const void *b)
@@ -196,19 +220,33 @@ static void thumb_path(const MyaGame *g, char *out, int n)
 /* file: "MYT1" w h (u16 each) + RGB565 pixels */
 void mya_lib_save_thumb(const MyaGame *g, const uint16_t *px, int w, int h, int pitch_px)
 {
-	char path[512];
+	char path[512], tmp[520];
 	FILE *f;
-	int j;
-	uint16_t wh[2];
+	int i, j, sc, tw, th, ok;
+	uint16_t wh[2], *row;
 	if (!g || !px || w <= 0 || h <= 0) return;
+	/* small copy (cards are ~250 px): integer step, a plain pick */
+	sc = (w + 255) / 256; if (sc < 1) sc = 1;
+	tw = w / sc; th = h / sc;
+	if (tw <= 0 || th <= 0) return;
+	row = (uint16_t *)malloc((size_t)tw * 2);
+	if (!row) return;
 	thumb_path(g, path, sizeof(path));
-	f = fopen(path, "wb");
-	if (!f) return;
-	wh[0] = (uint16_t)w; wh[1] = (uint16_t)h;
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	f = fopen(tmp, "wb");
+	if (!f) { free(row); return; }
+	wh[0] = (uint16_t)tw; wh[1] = (uint16_t)th;
 	fwrite("MYT1", 1, 4, f);
 	fwrite(wh, 2, 2, f);
-	for (j = 0; j < h; j++) fwrite(px + j * pitch_px, 2, w, f);
-	fclose(f);
+	for (j = 0; j < th; j++) {
+		const uint16_t *s = px + (size_t)(j * sc) * pitch_px;
+		for (i = 0; i < tw; i++) row[i] = s[i * sc];
+		fwrite(row, 2, tw, f);
+	}
+	free(row);
+	ok = !ferror(f);
+	if (fclose(f) != 0) ok = 0;
+	if (ok) rename(tmp, path); else remove(tmp);
 	{   /* drop the cached copy so the card shows the new picture */
 		int i;
 		for (i = 0; i < ngames; i++) if (&games[i] == g) { free(thumbs[i]); thumbs[i] = 0; thumb_tried[i] = 0; }
@@ -230,7 +268,7 @@ const uint16_t *mya_lib_thumb(MyaGame *g, int *w, int *h)
 			if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "MYT1", 4) && fread(wh, 2, 2, f) == 2 &&
 			    wh[0] > 0 && wh[1] > 0 && wh[0] <= 1024 && wh[1] <= 1024) {
 				thumbs[i] = (uint16_t *)malloc((size_t)wh[0] * wh[1] * 2);
-				if (fread(thumbs[i], 2, (size_t)wh[0] * wh[1], f) != (size_t)wh[0] * wh[1]) { free(thumbs[i]); thumbs[i] = 0; }
+				if (thumbs[i] && fread(thumbs[i], 2, (size_t)wh[0] * wh[1], f) != (size_t)wh[0] * wh[1]) { free(thumbs[i]); thumbs[i] = 0; }
 				thumb_w[i] = wh[0]; thumb_h[i] = wh[1];
 			}
 			fclose(f);

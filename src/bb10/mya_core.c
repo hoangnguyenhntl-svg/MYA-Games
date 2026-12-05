@@ -21,6 +21,8 @@
 extern unsigned int savestate_slot;      /* gpSP's slot (0..4), shared with the GBA */
 extern void sound_exit(void);
 extern void init_sound(int need_reset);
+extern void quit(void);                  /* gpSP: update_backup_force + sound_exit + SDL_Quit + exit */
+static void quit_app(void) { quit(); }
 
 static char err_text[256];
 const char *mya_core_error(void) { return err_text; }
@@ -61,7 +63,8 @@ static const char *app_native(void)
 	return native_dir;
 }
 
-#define SYM(name) do { *(void **)&c->name = dlsym(c->dl, "retro_" #name); if (!c->name) { snprintf(err_text, sizeof(err_text), "Lõi thiếu hàm retro_%s", #name); return -1; } } while (0)
+/* a missing symbol closes the library again, so a later attempt does not find a half-filled Core */
+#define SYM(name) do { *(void **)&c->name = dlsym(c->dl, "retro_" #name); if (!c->name) { snprintf(err_text, sizeof(err_text), "Lõi thiếu hàm retro_%s", #name); dlclose(c->dl); memset(c, 0, sizeof(*c)); return -1; } } while (0)
 
 static int core_open(int sys)
 {
@@ -96,6 +99,14 @@ static uint16_t *frame565;            /* last frame, converted */
 static int fw, fh, fpitch;            /* pixels */
 static uint16_t joy;                  /* RETRO_DEVICE_ID_JOYPAD_* bits */
 
+static double in_rate = 44100.0;      /* core audio rate */
+static double frame_ms = 1000.0 / 60; /* core frame time */
+static void timing_from_av(void)
+{
+	in_rate = av.timing.sample_rate > 1000 ? av.timing.sample_rate : 44100.0;
+	frame_ms = 1000.0 / (av.timing.fps > 10 ? av.timing.fps : 60.0);
+}
+
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
 {
 	char buf[512];
@@ -120,11 +131,16 @@ static bool environment(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: *(const char **)data = sys_dir; return true;
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = save_dir; return true;
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback *)data)->log = log_cb; return true;
-	case RETRO_ENVIRONMENT_GET_VARIABLE: return false;                 /* core defaults */
+	case RETRO_ENVIRONMENT_GET_VARIABLE:                                /* core defaults */
+		if (data) ((struct retro_variable *)data)->value = NULL;
+		return false;
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool *)data = false; return true;
 	case RETRO_ENVIRONMENT_SET_VARIABLES: return true;
 	case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: *(unsigned *)data = 0; return true;
-	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: av = *(const struct retro_system_av_info *)data; return true;
+	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
+		av = *(const struct retro_system_av_info *)data;
+		timing_from_av();
+		return true;
 	case RETRO_ENVIRONMENT_SET_GEOMETRY: av.geometry = *(const struct retro_game_geometry *)data; return true;
 	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE: if (data) *(int *)data = 3; return true;
 	case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
@@ -155,6 +171,7 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
 		free(frame565);
 		cap = (size_t)width * height;
 		frame565 = (uint16_t *)malloc(cap * 2 + 64);
+		if (!frame565) { cap = 0; fw = fh = 0; return; }
 	}
 	fw = width; fh = height; fpitch = width;
 	if (pixfmt == RETRO_PIXEL_FORMAT_RGB565) {
@@ -179,7 +196,7 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
 static int16_t ring[RING * 2];
 static volatile unsigned ring_w, ring_r;
 static int out_rate = 44100;
-static double in_rate = 44100.0, rs_pos = 0.0;
+static double rs_pos = 0.0;
 static int16_t rs_last[2];
 static int audio_ok = 0;
 
@@ -188,8 +205,10 @@ static void sdl_audio(void *ud, Uint8 *stream, int len)
 	int16_t *out = (int16_t *)stream;
 	int n = len / 4, i;
 	(void)ud;
+	unsigned w = ring_w;
+	__sync_synchronize();     /* samples written before ring_w moved are visible (dual-core) */
 	for (i = 0; i < n; i++) {
-		if (ring_r != ring_w) {
+		if (ring_r != w) {
 			unsigned k = ring_r % RING;
 			out[i * 2] = ring[k * 2]; out[i * 2 + 1] = ring[k * 2 + 1];
 			ring_r++;
@@ -212,6 +231,7 @@ static size_t audio_batch(const int16_t *data, size_t frames)
 				unsigned k = ring_w % RING;
 				ring[k * 2] = (int16_t)(rs_last[0] + (l - rs_last[0]) * rs_pos);
 				ring[k * 2 + 1] = (int16_t)(rs_last[1] + (r - rs_last[1]) * rs_pos);
+				__sync_synchronize();
 				ring_w++;
 			}
 			rs_pos += step;
@@ -251,7 +271,7 @@ static void input_poll(void) {}
 static int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id)
 {
 	(void)index;
-	if (port != 0 || (device != RETRO_DEVICE_JOYPAD)) return 0;
+	if (port != 0 || (device != RETRO_DEVICE_JOYPAD) || id > 15) return 0;
 	return (joy >> id) & 1;
 }
 
@@ -283,18 +303,58 @@ static void file_base(char *out, int n, const char *what, const char *ext)
 	snprintf(out, n, "%s/%s%s", mya_lib_dir(what, cur_sys), f ? f + 1 : cur_game->key, ext);
 }
 
-static void sram_io(int write)
+/* write to <path>.tmp, then rename over the real file: a kill mid-write keeps the old save */
+static int write_atomic(const char *path, const void *data, size_t sz)
 {
-	char path[512];
-	void *mem = cur->get_memory_data(RETRO_MEMORY_SAVE_RAM);
-	size_t sz = cur->get_memory_size(RETRO_MEMORY_SAVE_RAM);
+	char tmp[540];
 	FILE *f;
-	if (!mem || !sz) return;
-	file_base(path, sizeof(path), "saves", ".srm");
-	f = fopen(path, write ? "wb" : "rb");
-	if (!f) return;
-	if (write) fwrite(mem, 1, sz, f); else if (fread(mem, 1, sz, f)) {}
-	fclose(f);
+	int ok;
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	f = fopen(tmp, "wb");
+	if (!f) return 0;
+	ok = fwrite(data, 1, sz, f) == sz;
+	if (fclose(f) != 0) ok = 0;
+	if (ok && rename(tmp, path) == 0) return 1;
+	remove(tmp);
+	return 0;
+}
+
+/* battery RAM (.srm) and the cartridge clock (.rtc, GBC MBC3 games such as Pokémon Gold/Crystal) */
+static const struct { unsigned id; const char *ext; } battery[2] = {
+	{ RETRO_MEMORY_SAVE_RAM, ".srm" }, { RETRO_MEMORY_RTC, ".rtc" } };
+static uint8_t *sram_copy[2];          /* last written contents, to notice changes */
+static size_t sram_copy_sz[2];
+
+static void sram_load(void)
+{
+	int b;
+	for (b = 0; b < 2; b++) {
+		char path[512];
+		void *mem = cur->get_memory_data(battery[b].id);
+		size_t sz = cur->get_memory_size(battery[b].id);
+		FILE *f;
+		free(sram_copy[b]); sram_copy[b] = 0; sram_copy_sz[b] = 0;
+		if (!mem || !sz) continue;
+		file_base(path, sizeof(path), "saves", battery[b].ext);
+		if ((f = fopen(path, "rb"))) { if (fread(mem, 1, sz, f)) {} fclose(f); }
+		if ((sram_copy[b] = (uint8_t *)malloc(sz))) { memcpy(sram_copy[b], mem, sz); sram_copy_sz[b] = sz; }
+	}
+}
+
+/* writes only what changed since the last write (called every ~30 s and at the end) */
+static void sram_flush(void)
+{
+	int b;
+	for (b = 0; b < 2; b++) {
+		char path[512];
+		void *mem = cur->get_memory_data(battery[b].id);
+		size_t sz = cur->get_memory_size(battery[b].id);
+		if (!mem || !sz) continue;
+		if (sram_copy[b] && sram_copy_sz[b] == sz && !memcmp(sram_copy[b], mem, sz)) continue;
+		file_base(path, sizeof(path), "saves", battery[b].ext);
+		if (!write_atomic(path, mem, sz)) { SLOG("[CORE] could not write %s", path); continue; }
+		if (sram_copy[b] && sram_copy_sz[b] == sz) memcpy(sram_copy[b], mem, sz);
+	}
 }
 
 static int state_io(int write)
@@ -310,7 +370,7 @@ static int state_io(int write)
 	buf = malloc(sz);
 	if (!buf) return 0;
 	if (write) {
-		if (cur->serialize(buf, sz) && (f = fopen(path, "wb"))) { ok = fwrite(buf, 1, sz, f) == sz; fclose(f); }
+		if (cur->serialize(buf, sz)) ok = write_atomic(path, buf, sz);
 	} else if ((f = fopen(path, "rb"))) {
 		size_t n = fread(buf, 1, sz, f);
 		fclose(f);
@@ -327,10 +387,9 @@ int mya_core_run(MyaGame *g)
 	struct retro_game_info gi;
 	void *rom = 0;
 	long rom_size = 0;
-	time_t start;
+	time_t start, last_flush;
 	int quit = 0, saved = 0;
-	double frame_ms;
-	Uint32 next_tick;
+	double next_tick;
 
 	err_text[0] = 0;
 	if (!g || !mya_systems[g->sys].core) return -1;
@@ -369,16 +428,15 @@ int mya_core_run(MyaGame *g)
 	cur->set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 	memset(&av, 0, sizeof(av));
 	cur->get_system_av_info(&av);
-	in_rate = av.timing.sample_rate > 1000 ? av.timing.sample_rate : 44100.0;
-	frame_ms = 1000.0 / (av.timing.fps > 10 ? av.timing.fps : 60.0);
+	timing_from_av();
 	SLOG("[CORE] %s %s: %ux%u %.2f fps %.0f Hz", si.library_name, g->name, av.geometry.base_width, av.geometry.base_height, av.timing.fps, av.timing.sample_rate);
-	sram_io(0);
+	sram_load();
 
 	sound_exit();          /* borrow the audio device from gpSP */
 	audio_open();
 	gba10_panel_set_game(g->path);
 	joy = 0;
-	start = time(0);
+	start = last_flush = time(0);
 	next_tick = SDL_GetTicks();
 
 	while (!quit) {
@@ -414,14 +472,17 @@ int mya_core_run(MyaGame *g)
 			int guard = 0;
 			while (ring_fill() > target && guard++ < 40) SDL_Delay(1);
 		} else {
-			Uint32 now = SDL_GetTicks();
-			next_tick += (Uint32)frame_ms;
-			if (next_tick > now) SDL_Delay(next_tick - now); else next_tick = now;
+			double now = SDL_GetTicks();
+			next_tick += frame_ms;     /* fractional: 16.67 ms stays 16.67 ms */
+			if (next_tick > now) SDL_Delay((Uint32)(next_tick - now)); else next_tick = now;
 		}
+
+		/* battery save written while playing, so a crash or a kill does not lose the session */
+		if (time(0) - last_flush >= 30) { last_flush = time(0); sram_flush(); }
 	}
 
 	audio_close();
-	sram_io(1);
+	sram_flush();
 	if (frame565 && fw > 0) mya_lib_save_thumb(g, frame565, fw, fh, fpitch);
 	mya_lib_session(g, (long)(time(0) - start), saved);
 	cur->unload_game();
@@ -429,6 +490,6 @@ int mya_core_run(MyaGame *g)
 	free(rom);
 	init_sound(0);         /* give the audio device back to gpSP */
 	SLOG("[CORE] back to the menu (%s)", quit == 2 ? "quit" : "0");
-	if (quit == 2) exit(0);
+	if (quit == 2) quit_app();   /* gpSP's quit(): flushes a paused GBA game's save, cleans up */
 	return 0;
 }

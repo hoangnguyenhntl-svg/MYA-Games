@@ -171,9 +171,9 @@ static void panel_render(int pw, int ph)
 	x = P(24); y = P(16);
 	x += mya_text(c, MYA_SEMI, P(20), x, y, game_title[0] ? game_title : "MYA Games", C_INK, P(440)) + P(10);
 	pill(c, x, y + P(2), P(24), P(10), ms->label, MYA_SEMI, P(12), ms->badge, C_WHITE, 0);
-	if (session_start) {
+	if (session_start) {   /* minutes only: the panel is redrawn once a minute, not every second (no hitch in game) */
 		long s = (long)(time(0) - session_start);
-		snprintf(buf, sizeof(buf), "%ld:%02ld:%02ld", s / 3600, (s / 60) % 60, s % 60);
+		if (s < 60) snprintf(buf, sizeof(buf), "vừa vào game"); else if (s < 3600) snprintf(buf, sizeof(buf), "đã chơi %ld phút", s / 60); else snprintf(buf, sizeof(buf), "đã chơi %ld giờ %ld phút", s / 3600, (s / 60) % 60);
 		mya_text(c, MYA_LIGHT, P(13), pw - P(24) - mya_text_width(MYA_LIGHT, P(13), buf), y + P(6), buf, C_GREY, 0);
 	}
 
@@ -212,7 +212,7 @@ void gba10_panel_draw(void)
 		panel_msg[0] = 0; panel_msg_until = 0; panel_dirty = 1;
 	}
 	if (session_start) {
-		long now = (long)time(0);
+		long now = (long)(time(0) - session_start) / 60;
 		if (now != last_clock) { last_clock = now; panel_dirty = 1; }
 	}
 	if (panel_dirty || panel_c.w != pw || panel_c.h != ph) {
@@ -654,6 +654,13 @@ int gba10_pick_rom(char *out, int in_game)
 
 	SDL_EnableUNICODE(0);
 	if (result == 1) SLOG("[UI] GBA game: %s", out);
+	/* back to the paused GBA game: a core game played meanwhile replaced the panel's title / system,
+	   and gba_session_end() stopped the clock - restore both */
+	if (in_game && result != 1 && gba_path[0]) {
+		char p[512];
+		snprintf(p, sizeof(p), "%s", gba_path);
+		gba10_panel_set_game(p);
+	}
 	SDL_PauseAudio(0);
 	panel_dirty = 1;
 	return out[0] != 0;

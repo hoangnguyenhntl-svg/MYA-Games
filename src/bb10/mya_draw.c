@@ -34,6 +34,7 @@ void mya_canvas_alloc(MyaCanvas *c, int w, int h)
 	if (c->px && c->w == w && c->h == h) return;
 	free(c->px);
 	c->px = (uint16_t *)calloc((size_t)w * h, 2);
+	if (!c->px) { c->w = c->h = 0; return; }   /* out of memory: draw nothing */
 	c->w = w; c->h = h;
 }
 
@@ -132,7 +133,8 @@ int mya_draw_init(const char *font_dir)
 		f = fopen(path, "rb");
 		if (!f) return -1;
 		fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
-		font_data[i] = (unsigned char *)malloc(n);
+		font_data[i] = (unsigned char *)malloc(n > 0 ? n : 1);
+		if (!font_data[i] || n <= 0) { fclose(f); return -1; }
 		if (fread(font_data[i], 1, n, f) != (size_t)n) { fclose(f); return -1; }
 		fclose(f);
 		if (!stbtt_InitFont(&fonts[i], font_data[i], stbtt_GetFontOffsetForIndex(font_data[i], 0))) return -1;

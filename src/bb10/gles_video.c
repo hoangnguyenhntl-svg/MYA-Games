@@ -438,7 +438,7 @@ void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px)
 	if (!shader.program || !pixels || w <= 0 || h <= 0) return;
 	if (pitch_px != w) {   /* GLES2 has no UNPACK_ROW_LENGTH: repack rows */
 		int j;
-		if (packed_n < w * h) { free(packed); packed = (uint16_t *)malloc((size_t)w * h * 2); packed_n = w * h; }
+		if (packed_n < w * h) { free(packed); packed = (uint16_t *)malloc((size_t)w * h * 2); packed_n = packed ? w * h : 0; if (!packed) return; }
 		for (j = 0; j < h; j++) memcpy(packed + j * w, pixels + j * pitch_px, (size_t)w * 2);
 		src = packed;
 	}
