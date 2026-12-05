@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <strings.h>
+#include <math.h>
 #include "../logging.h"
 
 extern u32 savestate_slot;
@@ -296,6 +297,7 @@ static MyaCanvas scr;
 static int screen = SCR_HOME;
 static int filter = 0;                 /* 0 = all, 1.. = system + 1 */
 static int home_cur = 0, lib_sel = 0, lib_top_row = 0;
+static float anim_pos = 0.0f;           /* Play list carousel position (eases towards home_cur) */
 static char query[48] = "";
 static int searching = 0;
 static int list[1024], list_n = 0;
@@ -329,6 +331,7 @@ static void build_list(void)
 		list[list_n++] = i;
 	}
 	if (home_cur >= list_n) home_cur = list_n ? list_n - 1 : 0;
+	anim_pos = (float)home_cur;          /* new list: no slide */
 	if (lib_sel >= list_n) lib_sel = list_n ? list_n - 1 : 0;
 }
 
@@ -818,15 +821,26 @@ static void render_play(MyaCanvas *c)
 		}
 		return;
 	}
-	/* neighbours peek in from the edges, the current game in the middle */
-	for (k = -1; k <= 1; k += 2) {
-		int i = home_cur + k;
-		if (i < 0 || i >= list_n) continue;
-		draw_card(c, mya_lib_game(list[i]), U(236 + k * 392 + 19), U(150), U(210), U(306), U(20), 0, 0);
-		hit(k < 0 ? 0 : U(600), U(150), U(120), U(306), HIT_CARD, k);
+	/* cards at a fractional position (anim_pos slides towards home_cur, or follows the finger):
+	   the card nearest the middle grows to full size, neighbours peek in from the edges.
+	   Drawn far-to-near so the middle card is on top. */
+	{
+		int order[6], no = 0, a, b, lo = (int)floorf(anim_pos) - 2, hi = (int)ceilf(anim_pos) + 2;
+		for (k = lo; k <= hi; k++) if (k >= 0 && k < list_n && fabsf(k - anim_pos) < 1.9f) order[no++] = k;
+		for (a = 0; a < no; a++)          /* sort by distance, farthest first */
+			for (b = a + 1; b < no; b++)
+				if (fabsf(order[b] - anim_pos) > fabsf(order[a] - anim_pos)) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+		for (a = 0; a < no; a++) {
+			float d = order[a] - anim_pos, t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
+			int w = U(248 - 38 * t), h = U(346 - 40 * t), cx = U(360 + d * 392);
+			draw_card(c, mya_lib_game(list[order[a]]), cx - w / 2, U(130 + 20 * t), w, h, U(22 - 2 * t), t < 0.5f, t < 0.35f);
+		}
+		hit(0, U(130), c->w, U(346), HIT_CARD, 0);   /* tap left / right side = previous / next, swipe = drag */
 	}
-	g = mya_lib_game(list[home_cur]);
-	draw_card(c, g, U(236), U(130), U(248), U(346), U(22), 1, 1);
+	k = (int)floorf(anim_pos + 0.5f);
+	if (k < 0) k = 0;
+	if (k >= list_n) k = list_n - 1;
+	g = mya_lib_game(list[k]);
 	{   /* title + badge */
 		int tw = mya_text_width(MYA_SEMI, U(22), g->name), bw = mya_text_width(MYA_SEMI, U(12), mya_systems[g->sys].label) + U(20), x;
 		if (tw > U(560)) tw = U(560);
@@ -1063,6 +1077,7 @@ static int play(MyaGame *g, char *out)
 		{   /* keep the selection on the game just played (the list is re-sorted by last played) */
 			int i;
 			for (i = 0; i < list_n; i++) if (!strcmp(mya_lib_game(list[i])->path, path)) { home_cur = i; lib_sel = i; }
+			anim_pos = (float)home_cur;
 		}
 		SDL_PauseAudio(1);   /* gpSP audio is back (init_sound) - keep it quiet while the list is shown */
 		session_start = 0;
@@ -1094,7 +1109,9 @@ static void play_button(char *out, int *result)
 int gba10_pick_rom(char *out, int in_game)
 {
 	int result = -1, dirty = 1, sw, sh, drag = 0, down = 0;
-	u32 last_draw = 0;
+	int swipe_on = 0, swipe_moved = 0, swipe_x0 = 0;
+	float swipe_p0 = 0.0f;
+	u32 last_draw = 0, anim_tick = 0;
 	SDL_Event ev;
 
 	out[0] = 0;
@@ -1173,7 +1190,34 @@ int gba10_pick_rom(char *out, int in_game)
 				}
 				else if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) { if (in_game) result = 0; }
 			}
-			else if (ev.type == SDL_MOUSEBUTTONUP) { down = 0; }
+			else if (ev.type == SDL_MOUSEBUTTONUP) {
+				down = 0;
+				if (swipe_on) {   /* carousel: a tap moves one card, a swipe snaps to the nearest card */
+					int dx = ev.button.x - swipe_x0, target;
+					swipe_on = 0; dirty = 1;
+					if (!swipe_moved) {
+						if (swipe_x0 < U(236) && home_cur > 0) home_cur--;
+						else if (swipe_x0 > U(484) && home_cur < list_n - 1) home_cur++;
+					} else {
+						target = (int)floorf(anim_pos + 0.5f);
+						if (target == home_cur && dx < -U(50)) target++;        /* a short flick still turns */
+						else if (target == home_cur && dx > U(50)) target--;
+						if (target < 0) target = 0;
+						if (target > list_n - 1) target = list_n - 1;
+						home_cur = target;
+					}
+				}
+			}
+			else if (ev.type == SDL_MOUSEMOTION && down && swipe_on) {   /* the cards follow the finger */
+				int dx = ev.motion.x - swipe_x0;
+				if (abs(dx) > U(14)) swipe_moved = 1;
+				if (swipe_moved) {
+					anim_pos = swipe_p0 - (float)dx / U(392);
+					if (anim_pos < -0.35f) anim_pos = -0.35f;
+					if (anim_pos > list_n - 0.65f) anim_pos = list_n - 0.65f;
+					dirty = 1;
+				}
+			}
 			else if (ev.type == SDL_MOUSEMOTION && down && sheet_slot >= 0) {   /* drag the sheet's list */
 				drag += ev.motion.yrel;
 				while (drag <= -U(64)) { drag += U(64); if (sheet_top < sheet_n - sheet_rows_visible()) { sheet_top++; if (sheet_sel < sheet_top) sheet_sel = sheet_top; dirty = 1; } }
@@ -1191,14 +1235,15 @@ int gba10_pick_rom(char *out, int in_game)
 					case HIT_GEAR: set_screen(SCR_SET); break;
 					case HIT_SEARCH: searching = !searching; break;
 					case HIT_READ: play_button(out, &result); break;
-					case HIT_CARD:   /* a tap on a cover never starts the game: only the Chơi button does */
-						if (h->val != 0) { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
+					case HIT_CARD:   /* decided on release: tap = one card, swipe = drag (never starts the game) */
+						swipe_on = 1; swipe_moved = 0; swipe_x0 = x; swipe_p0 = anim_pos;
 						break;
 					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Play list */
 						if (lib_sel == h->val && list_n) {
 							int gi = list[lib_sel], j;
 							set_screen(SCR_PLAY);
 							for (j = 0; j < list_n; j++) if (list[j] == gi) home_cur = j;
+							anim_pos = (float)home_cur;
 						} else lib_sel = h->val;
 						break;
 					case HIT_FAV:
@@ -1226,6 +1271,21 @@ int gba10_pick_rom(char *out, int in_game)
 		}
 		if (result >= 0) break;
 		if (toast[0] && toast_until && SDL_GetTicks() >= toast_until) { toast[0] = 0; toast_until = 0; dirty = 1; }
+
+		/* Play list slide: ease the carousel towards the chosen card (time based, so a slow frame
+		   on the Passport still ends on time: ~90% of the way in 140 ms) */
+		{
+			u32 now = SDL_GetTicks();
+			float dt = anim_tick ? (float)(now - anim_tick) : 16.0f;
+			anim_tick = now;
+			if (screen == SCR_PLAY && !swipe_on && anim_pos != (float)home_cur) {
+				float tgt = (float)home_cur;
+				if (dt > 60.0f) dt = 60.0f;
+				anim_pos += (tgt - anim_pos) * (1.0f - expf(-dt / 60.0f));
+				if (fabsf(tgt - anim_pos) < 0.004f) anim_pos = tgt;
+				dirty = 1;
+			}
+		}
 
 		if (dirty || SDL_GetTicks() - last_draw > 500) {
 			if (dirty) render(in_game);
