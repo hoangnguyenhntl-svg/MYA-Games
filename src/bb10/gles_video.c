@@ -455,3 +455,34 @@ void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, src);
 	draw_quad();
 }
+
+/* ---- MYA Games: GPU layers. A picture is drawn once in software, uploaded here, then moved and
+   scaled by the GPU every frame (the Play list carousel slides at the display rate this way). */
+#define MAX_LAYERS 12
+static GLuint layer_tex[MAX_LAYERS];
+
+void video_layer_upload(int id, const uint16_t *pixels, int w, int h)
+{
+	if (!shader.program || id < 0 || id >= MAX_LAYERS || !pixels || w <= 0 || h <= 0) return;
+	glActiveTexture(GL_TEXTURE0);
+	if (!layer_tex[id]) {
+		glGenTextures(1, &layer_tex[id]);
+		glBindTexture(GL_TEXTURE_2D, layer_tex[id]);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	} else glBindTexture(GL_TEXTURE_2D, layer_tex[id]);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
+}
+
+/* x, y, w, h in screen pixels, top-left origin */
+void video_layer_draw(int id, int x, int y, int w, int h)
+{
+	if (!shader.program || id < 0 || id >= MAX_LAYERS || !layer_tex[id] || w <= 0 || h <= 0) return;
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, layer_tex[id]);
+	glViewport(x, scr_h - y - h, w, h);
+	draw_quad();
+}

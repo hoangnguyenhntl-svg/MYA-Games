@@ -298,6 +298,7 @@ static int screen = SCR_HOME;
 static int filter = 0;                 /* 0 = all, 1.. = system + 1 */
 static int home_cur = 0, lib_sel = 0, lib_top_row = 0;
 static float anim_pos = 0.0f;           /* Play list carousel position (eases towards home_cur) */
+static void card_cache_reset(void);
 static char query[48] = "";
 static int searching = 0;
 static int list[1024], list_n = 0;
@@ -332,6 +333,7 @@ static void build_list(void)
 	}
 	if (home_cur >= list_n) home_cur = list_n ? list_n - 1 : 0;
 	anim_pos = (float)home_cur;          /* new list: no slide */
+	card_cache_reset();
 	if (lib_sel >= list_n) lib_sel = list_n ? list_n - 1 : 0;
 }
 
@@ -805,10 +807,42 @@ static void render_home(MyaCanvas *c)
 	}
 }
 
+/* indices of the cards in view, farthest first (the middle one is drawn last, on top) */
+static void play_order(int *order, int *no)
+{
+	int k, a, b, lo = (int)floorf(anim_pos) - 2, hi = (int)ceilf(anim_pos) + 2;
+	*no = 0;
+	for (k = lo; k <= hi; k++) if (k >= 0 && k < list_n && fabsf(k - anim_pos) < 1.9f && *no < 6) order[(*no)++] = k;
+	for (a = 0; a < *no; a++)
+		for (b = a + 1; b < *no; b++)
+			if (fabsf(order[b] - anim_pos) > fabsf(order[a] - anim_pos)) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+}
+
+static int play_nearest(void)
+{
+	int k = (int)floorf(anim_pos + 0.5f);
+	if (k >= list_n) k = list_n - 1;
+	if (k < 0) k = 0;
+	return k;
+}
+
+/* title + badge + stats under the middle card; dy shifts it (title strip canvas) */
+static void draw_play_title(MyaCanvas *c, MyaGame *g, int dy)
+{
+	char a[64], b[64], line[200];
+	int tw = mya_text_width(MYA_SEMI, U(22), g->name), bw = mya_text_width(MYA_SEMI, U(12), mya_systems[g->sys].label) + U(20), x;
+	if (tw > U(560)) tw = U(560);
+	x = U(360) - (tw + U(10) + bw) / 2;
+	mya_text(c, MYA_SEMI, U(22), x, U(500) + dy, g->name, C_INK, U(560));
+	pill(c, x + tw + U(10), U(504) + dy, U(24), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
+	fmt_when(g->last, a, sizeof(a));
+	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  •  %s%s", a, b, g->saved ? "  •  Có bản lưu" : ""); }
+	else snprintf(line, sizeof(line), "%s", a);
+	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(540) + dy, line, C_GREY, U(660));
+}
+
 static void render_play(MyaCanvas *c)
 {
-	MyaGame *g;
-	char a[64], b[64], line[200];
 	int k;
 	draw_tabs(c, U(76));
 	if (!list_n) {
@@ -821,37 +855,96 @@ static void render_play(MyaCanvas *c)
 		}
 		return;
 	}
-	/* cards at a fractional position (anim_pos slides towards home_cur, or follows the finger):
-	   the card nearest the middle grows to full size, neighbours peek in from the edges.
-	   Drawn far-to-near so the middle card is on top. */
+	hit(0, U(130), c->w, U(346), HIT_CARD, 0);   /* tap left / right side = previous / next, swipe = drag */
+	if (sheet_slot < 0) return;                   /* cards + title are GPU layers (play_composite) */
+	/* under the "Gắn game" sheet: drawn in software, still */
 	{
-		int order[6], no = 0, a, b, lo = (int)floorf(anim_pos) - 2, hi = (int)ceilf(anim_pos) + 2;
-		for (k = lo; k <= hi; k++) if (k >= 0 && k < list_n && fabsf(k - anim_pos) < 1.9f) order[no++] = k;
-		for (a = 0; a < no; a++)          /* sort by distance, farthest first */
-			for (b = a + 1; b < no; b++)
-				if (fabsf(order[b] - anim_pos) > fabsf(order[a] - anim_pos)) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+		int order[6], no = 0, a, b;
+		play_order(order, &no);
 		for (a = 0; a < no; a++) {
 			float d = order[a] - anim_pos, t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
 			int w = U(248 - 38 * t), h = U(346 - 40 * t), cx = U(360 + d * 392);
+			(void)b;
 			draw_card(c, mya_lib_game(list[order[a]]), cx - w / 2, U(130 + 20 * t), w, h, U(22 - 2 * t), t < 0.5f, t < 0.35f);
 		}
-		hit(0, U(130), c->w, U(346), HIT_CARD, 0);   /* tap left / right side = previous / next, swipe = drag */
 	}
-	k = (int)floorf(anim_pos + 0.5f);
-	if (k < 0) k = 0;
-	if (k >= list_n) k = list_n - 1;
-	g = mya_lib_game(list[k]);
-	{   /* title + badge */
-		int tw = mya_text_width(MYA_SEMI, U(22), g->name), bw = mya_text_width(MYA_SEMI, U(12), mya_systems[g->sys].label) + U(20), x;
-		if (tw > U(560)) tw = U(560);
-		x = U(360) - (tw + U(10) + bw) / 2;
-		mya_text(c, MYA_SEMI, U(22), x, U(500), g->name, C_INK, U(560));
-		pill(c, x + tw + U(10), U(504), U(24), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
+	k = play_nearest();
+	draw_play_title(c, mya_lib_game(list[k]), 0);
+}
+
+/* ---- Play list on the GPU: every card is drawn once into its own texture (card + shadow on white),
+   the title strip too; a frame is then only the background texture plus a few scaled quads. */
+#define CARD_PAD   14                  /* layout units of white around a card (room for its shadow) */
+#define CARD_SLOTS 8                   /* GPU layers 0..7 = cards, 8 = title strip */
+#define LAYER_TITLE 8
+static int card_slot_idx[CARD_SLOTS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static MyaCanvas card_c, title_c;
+static int title_idx = -1;
+
+static void card_cache_reset(void)
+{
+	int i;
+	for (i = 0; i < CARD_SLOTS; i++) card_slot_idx[i] = -1;
+	title_idx = -1;
+}
+
+/* layer holding list[idx]'s card, drawing + uploading it if needed (render = 0: only look up) */
+static int card_layer(int idx, int render)
+{
+	int i, far = 0;
+	float worst = -1.0f;
+	for (i = 0; i < CARD_SLOTS; i++) if (card_slot_idx[i] == idx) return i;
+	if (!render) return -1;
+	for (i = 0; i < CARD_SLOTS; i++) {   /* free slot, else the card farthest from view */
+		float dist = card_slot_idx[i] < 0 ? 1e9f : fabsf(card_slot_idx[i] - anim_pos);
+		if (dist > worst) { worst = dist; far = i; }
 	}
-	fmt_when(g->last, a, sizeof(a));
-	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  •  %s%s", a, b, g->saved ? "  •  Có bản lưu" : ""); }
-	else snprintf(line, sizeof(line), "%s", a);
-	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(540), line, C_GREY, U(660));
+	mya_canvas_alloc(&card_c, U(248 + 2 * CARD_PAD), U(346 + 2 * CARD_PAD));
+	if (!card_c.px) return -1;
+	mya_clear(&card_c, C_WHITE);
+	draw_card(&card_c, mya_lib_game(list[idx]), U(CARD_PAD), U(CARD_PAD), U(248), U(346), U(22), 1, 1);
+	video_layer_upload(far, card_c.px, card_c.w, card_c.h);
+	card_slot_idx[far] = idx;
+	return far;
+}
+
+static void play_composite(void)
+{
+	int order[6], no = 0, a, k;
+	play_order(order, &no);
+	for (a = 0; a < no; a++) {
+		float d = order[a] - anim_pos, t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
+		float s = 1.0f - 0.153f * t;   /* 248 -> 210 */
+		int layer = card_layer(order[a], 1);
+		int w = (int)(U(248 + 2 * CARD_PAD) * s + 0.5f), h = (int)(U(346 + 2 * CARD_PAD) * s + 0.5f);
+		int cx = (int)(U(360) + d * U(392) + 0.5f), top = U(130 + 20 * t) - (int)(U(CARD_PAD) * s);
+		if (layer >= 0) video_layer_draw(layer, cx - w / 2, top, w, h);
+	}
+	k = play_nearest();
+	if (title_idx != k) {   /* title + stats of the card in the middle */
+		mya_canvas_alloc(&title_c, scr.w, U(80));
+		if (title_c.px) {
+			mya_clear(&title_c, C_WHITE);
+			draw_play_title(&title_c, mya_lib_game(list[k]), -U(492));
+			video_layer_upload(LAYER_TITLE, title_c.px, title_c.w, title_c.h);
+			title_idx = k;
+		}
+	}
+	video_layer_draw(LAYER_TITLE, 0, U(492), title_c.w, title_c.h);
+}
+
+/* idle: draw the next card a swipe could bring in, so it is ready (one per call) */
+static int play_prefetch(void)
+{
+	static const int off[4] = { 1, -1, 2, -2 };
+	int i;
+	for (i = 0; i < 4; i++) {
+		int idx = home_cur + off[i];
+		if (idx < 0 || idx >= list_n || card_layer(idx, 0) >= 0) continue;
+		card_layer(idx, 1);
+		return 1;
+	}
+	return 0;
 }
 
 static void render_grid(MyaCanvas *c, int top_y)
@@ -1109,7 +1202,7 @@ static void play_button(char *out, int *result)
 int gba10_pick_rom(char *out, int in_game)
 {
 	int result = -1, dirty = 1, sw, sh, drag = 0, down = 0;
-	int swipe_on = 0, swipe_moved = 0, swipe_x0 = 0;
+	int swipe_on = 0, swipe_moved = 0, swipe_x0 = 0, moving = 0, gpu = 0;
 	float swipe_p0 = 0.0f;
 	u32 last_draw = 0, anim_tick = 0;
 	SDL_Event ev;
@@ -1181,8 +1274,8 @@ int gba10_pick_rom(char *out, int in_game)
 				else if (k == SDLK_q) { filter = (filter + SYS_COUNT) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_p) { filter = (filter + 1) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_f && screen == SCR_LIB) searching = 1;
-				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_PLAY) { if (home_cur > 0) home_cur--; } else if (grid && lib_sel > 0) lib_sel--; }
-				else if (k == SDLK_d || k == SDLK_RIGHT) { if (screen == SCR_PLAY) { if (home_cur < list_n - 1) home_cur++; } else if (grid && lib_sel < list_n - 1) lib_sel++; }
+				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_PLAY) { if (home_cur > 0) home_cur--; dirty = 0; } else if (grid && lib_sel > 0) lib_sel--; }
+				else if (k == SDLK_d || k == SDLK_RIGHT) { if (screen == SCR_PLAY) { if (home_cur < list_n - 1) home_cur++; dirty = 0; } else if (grid && lib_sel < list_n - 1) lib_sel++; }
 				else if (k == SDLK_w || k == SDLK_UP) { if (grid && lib_sel >= 4) lib_sel -= 4; }
 				else if (k == SDLK_s || k == SDLK_DOWN) { if (grid && lib_sel + 4 < list_n) lib_sel += 4; }
 				else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
@@ -1194,7 +1287,7 @@ int gba10_pick_rom(char *out, int in_game)
 				down = 0;
 				if (swipe_on) {   /* carousel: a tap moves one card, a swipe snaps to the nearest card */
 					int dx = ev.button.x - swipe_x0, target;
-					swipe_on = 0; dirty = 1;
+					swipe_on = 0; moving = 1;   /* GPU only: no software redraw while sliding */
 					if (!swipe_moved) {
 						if (swipe_x0 < U(236) && home_cur > 0) home_cur--;
 						else if (swipe_x0 > U(484) && home_cur < list_n - 1) home_cur++;
@@ -1215,7 +1308,7 @@ int gba10_pick_rom(char *out, int in_game)
 					anim_pos = swipe_p0 - (float)dx / U(392);
 					if (anim_pos < -0.35f) anim_pos = -0.35f;
 					if (anim_pos > list_n - 0.65f) anim_pos = list_n - 0.65f;
-					dirty = 1;
+					moving = 1;
 				}
 			}
 			else if (ev.type == SDL_MOUSEMOTION && down && sheet_slot >= 0) {   /* drag the sheet's list */
@@ -1237,6 +1330,7 @@ int gba10_pick_rom(char *out, int in_game)
 					case HIT_READ: play_button(out, &result); break;
 					case HIT_CARD:   /* decided on release: tap = one card, swipe = drag (never starts the game) */
 						swipe_on = 1; swipe_moved = 0; swipe_x0 = x; swipe_p0 = anim_pos;
+						dirty = 0;
 						break;
 					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Play list */
 						if (lib_sel == h->val && list_n) {
@@ -1282,20 +1376,23 @@ int gba10_pick_rom(char *out, int in_game)
 				float tgt = (float)home_cur;
 				if (dt > 60.0f) dt = 60.0f;
 				anim_pos += (tgt - anim_pos) * (1.0f - expf(-dt / 60.0f));
-				if (fabsf(tgt - anim_pos) < 0.004f) anim_pos = tgt;
-				dirty = 1;
+				if (fabsf(tgt - anim_pos) < 0.004f) { anim_pos = tgt; dirty = 1; }   /* stopped: refresh the Chơi button label */
+				moving = 1;
 			}
 		}
 
-		if (dirty || SDL_GetTicks() - last_draw > 500) {
+		gpu = screen == SCR_PLAY && sheet_slot < 0 && list_n > 0;
+		if (dirty || moving || SDL_GetTicks() - last_draw > 500) {
 			if (dirty) render(in_game);
 			video_begin_frame();
 			video_draw_ui(scr.px, scr.w, scr.h, dirty, 1);
+			if (gpu) play_composite();   /* Play list cards + title as GPU layers */
 			SDL_GL_SwapBuffers();
 			last_draw = SDL_GetTicks();
-			dirty = 0;
+			dirty = 0; moving = 0;
 			if (pics_work()) dirty = 1;   /* background picker: decode the next picture after showing the frame */
-		} else SDL_Delay(16);
+		} else if (!(gpu && !swipe_on && anim_pos == (float)home_cur && play_prefetch()))   /* idle: get the next cards ready */
+			SDL_Delay(16);
 	}
 
 	SDL_EnableUNICODE(0);

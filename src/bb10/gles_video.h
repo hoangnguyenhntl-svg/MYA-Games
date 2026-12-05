@@ -39,3 +39,6 @@ void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscr
 /* MYA Games: frame of a libretro core (RGB565, pitch in pixels), integer-scaled into the game area */
 void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px);
 void video_panel_size(int *w, int *h);
+/* GPU layers: upload an RGB565 picture once, then draw it scaled anywhere (screen px, top-left) */
+void video_layer_upload(int id, const uint16_t *pixels, int w, int h);
+void video_layer_draw(int id, int x, int y, int w, int h);
