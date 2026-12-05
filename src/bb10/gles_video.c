@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <memory.h>
+#include <string.h>
 #include "SDL.h"
 #include "../logging.h"
 
@@ -423,3 +424,34 @@ void video_draw(uint16_t *pixels)
 
 }
 
+
+/* ---- MYA Games: libretro core frames. Same game area as the GBA (top of the screen, above the
+   panel); the frame is integer-scaled (NES/SNES 2x, GBC 3x on the Q20) and centred in it. */
+void video_panel_size(int *w, int *h) { *w = panel_vp[2]; *h = panel_vp[3]; }
+
+void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px)
+{
+	static uint16_t *packed = 0;
+	static int packed_n = 0;
+	int area_w, area_h, area_y, scale, gw, gh;
+	const uint16_t *src = pixels;
+	if (!shader.program || !pixels || w <= 0 || h <= 0) return;
+	if (pitch_px != w) {   /* GLES2 has no UNPACK_ROW_LENGTH: repack rows */
+		int j;
+		if (packed_n < w * h) { free(packed); packed = (uint16_t *)malloc((size_t)w * h * 2); packed_n = w * h; }
+		for (j = 0; j < h; j++) memcpy(packed + j * w, pixels + j * pitch_px, (size_t)w * 2);
+		src = packed;
+	}
+	area_w = scr_w;
+	area_h = scr_h - panel_vp[3];
+	area_y = panel_vp[3];                      /* GL y is bottom-up: the game area sits above the panel */
+	scale = area_w / w;
+	if (area_h / h < scale) scale = area_h / h;
+	if (scale < 1) scale = 1;
+	gw = w * scale; gh = h * scale;
+	glViewport((area_w - gw) / 2, area_y + (area_h - gh) / 2, gw, gh);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, textures[0]);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, src);
+	draw_quad();
+}

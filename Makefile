@@ -28,7 +28,8 @@ TCO_OBJ  = $(patsubst vendor/TCO/src/%.cpp,$(OBJ)/tco/%.o,$(TCO_SRC))
 # ---- gpSP core + BB10 frontend
 GP_C     = src/main.c src/cpu.c src/memory.c src/video.c src/input.c src/sound.c src/gui.c \
            src/cheats.c src/zip.c src/cpu_threaded.c src/arm/warm.c \
-           src/bb10/bb10.c src/bb10/config.c src/bb10/gles_video.c src/bb10/gba10_ui.c
+           src/bb10/bb10.c src/bb10/config.c src/bb10/gles_video.c src/bb10/gba10_ui.c \
+           src/bb10/mya_draw.c src/bb10/mya_lib.c src/bb10/mya_core.c
 GP_S     = src/arm/arm_stub.S src/arm/video_blend.S
 GP_CPP   = src/bb10/bbDialog.cpp src/bb10/bbHelper.cpp src/bb10/romlisting.cpp
 GP_OBJ   = $(patsubst src/%.c,$(OBJ)/gp/%.o,$(GP_C)) $(patsubst src/%.S,$(OBJ)/gp/%.o,$(GP_S)) \
@@ -60,6 +61,11 @@ $(OBJ)/sdl/%.o: vendor/SDL/src/%.c
 $(OBJ)/tco/%.o: vendor/TCO/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(QXX) -c $(COMMON) $(TCO_INC) -o $@ $<
+
+# MYA Games UI / libretro host: C99 (stb headers), ARM like the rest
+$(OBJ)/gp/bb10/mya_%.o: src/bb10/mya_%.c
+	@mkdir -p $(dir $@)
+	$(QCC) -c $(COMMON) -Wc,-std=gnu99 -Wc,-marm -DBB10_BUILD $(SDL_INC) -o $@ $<
 
 $(OBJ)/gp/%.o: src/%.c
 	@mkdir -p $(dir $@)

@@ -1,0 +1,13 @@
+diff --git a/Makefile.libretro b/Makefile.libretro
+index 6d095aa..ac2d8e2 100644
+--- a/Makefile.libretro
++++ b/Makefile.libretro
+@@ -875,7 +875,7 @@ LIBRETRO_CFLAGS += $(BPP_DEFINES) \
+ ifneq (,$(findstring msvc,$(platform)))
+    LIBRETRO_CFLAGS += -DINLINE="static _inline"
+ else
+-   LIBRETRO_CFLAGS += -DINLINE="static inline"
++   LIBRETRO_CFLAGS += -include libretro/qnx_inline.h
+ endif
+ 
+ OBJOUT   = -o

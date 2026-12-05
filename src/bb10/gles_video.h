@@ -36,3 +36,6 @@ void video_set_screen(int w, int h);
 void video_get_screen(int *w, int *h);
 void video_begin_frame(void);
 void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscreen);
+/* MYA Games: frame of a libretro core (RGB565, pitch in pixels), integer-scaled into the game area */
+void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px);
+void video_panel_size(int *w, int *h);

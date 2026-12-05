@@ -1,0 +1,4 @@
+gambatte-libretro b14881d
+libretro-fceumm fb919fb
+snes9x2010 82904a9
+Genesis-Plus-GX 51348f6

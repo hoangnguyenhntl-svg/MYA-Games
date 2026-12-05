@@ -468,6 +468,9 @@ void gpsp_plat_quit(void)
 }
 
 
+/* MYA Games: current GBA picture for the game card (240x160 RGB565) */
+const uint16_t *gba10_gba_frame(void) { return (const uint16_t *)video_buff; }
+
 void *fb_flip_screen(void)
 {
 	video_draw(video_buff);

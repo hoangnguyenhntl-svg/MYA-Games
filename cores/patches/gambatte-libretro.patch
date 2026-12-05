@@ -1,0 +1,25 @@
+diff --git a/Makefile.libretro b/Makefile.libretro
+index 1842538..978fe7f 100644
+--- a/Makefile.libretro
++++ b/Makefile.libretro
+@@ -658,7 +658,7 @@ endif
+ 
+ ifeq (,$(findstring msvc,$(platform)))
+ CXXFLAGS += -fno-exceptions -fno-rtti
+-CXXFLAGS += -std=c++98
++CXXFLAGS += -Wc,-std=gnu++98
+ else
+ CFLAGS += -D_CRT_SECURE_NO_DEPRECATE
+ CXXFLAGS += -D_CRT_SECURE_NO_DEPRECATE
+diff --git a/libgambatte/include/gambatte.h b/libgambatte/include/gambatte.h
+index 7e5c43b..06b63f9 100644
+--- a/libgambatte/include/gambatte.h
++++ b/libgambatte/include/gambatte.h
+@@ -19,6 +19,7 @@
+ #ifndef GAMBATTE_H
+ #define GAMBATTE_H
+ 
++#include <stddef.h>
+ #include "inputgetter.h"
+ #ifdef HAVE_NETWORK
+ #include "serial_io.h"

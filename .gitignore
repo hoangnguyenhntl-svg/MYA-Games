@@ -4,3 +4,9 @@ Device-Release/
 gba_bios.bin
 *.gba
 build.log
+cores/*/
+!cores/patches/
+cores/out/
+*.bar
+build.log
+media/mgs_icon_src.png

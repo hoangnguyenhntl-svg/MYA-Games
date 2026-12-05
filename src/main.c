@@ -235,6 +235,7 @@ void init_main()
 #include <sys/stat.h>
 /* GBA10: always-on start-up log in misc/gbaemu/gba10_log.txt (owner cannot debug on device) */
 extern u8 *rom_translation_cache, *ram_translation_cache, *bios_translation_cache;
+int gba10_bios_ok = 0;   /* MYA Games: other systems work without the GBA BIOS */
 int main(int argc, char *argv[]);
 static void gba10_crash(int sig, siginfo_t *si, void *uc)
 {
@@ -293,9 +294,9 @@ int main(int argc, char *argv[])
   if (access("/accounts/1000/shared/misc", R_OK | W_OK) != 0)
   {
       bps_initialize();
-      bbShowAlert("GBA10: chưa có quyền truy cập tệp",
-              "GBA10 cần quyền Tệp chia sẻ (Shared Files) để đọc BIOS và game.\n\n"
-              "Vào Cài đặt > Bảo mật và Quyền riêng tư > Quyền ứng dụng > GBA10, bật Tệp chia sẻ rồi mở lại app.");
+      bbShowAlert("MYA Games: chưa có quyền truy cập tệp",
+              "MYA Games cần quyền Tệp chia sẻ (Shared Files) để đọc game.\n\n"
+              "Vào Cài đặt > Bảo mật và Quyền riêng tư > Quyền ứng dụng > MYA Games, bật Tệp chia sẻ rồi mở lại app.");
       bps_shutdown();
       exit(0);
   }
@@ -335,20 +336,8 @@ int main(int argc, char *argv[])
 	  ret = load_bios(bios_filename);
   }
 
-  GTRACE(ret == 0 ? "bios loaded" : "bios NOT found");
-  if (ret != 0)
-  {
-      bbShowAlert(
-              "GBA10: không tìm thấy BIOS",
-              "Chép file gba_bios.bin vào thư mục misc/roms/gba trong bộ nhớ máy (hoặc misc/roms/gba trên thẻ nhớ) rồi mở lại app.");
-
-      quit();
-  }
-
-  if(bios_rom[0] != 0x18)
-  {
-      bbShowNotification("An Incorrect BIOS image is provided!! gpsp_bb will continue run with RISK!!");
-  }
+  GTRACE(ret == 0 ? "bios loaded" : "bios NOT found (GBA games disabled)");
+  gba10_bios_ok = (ret == 0);
 
   init_main();
   GTRACE("init_main ok");
@@ -363,15 +352,8 @@ int main(int argc, char *argv[])
 
   // GBA10 game picker (720x720, recent games first)
   load_filename[0] = 0;
-  if (gba10_rom_count() == 0)
-  {
-      bbShowAlert("GBA10: chưa có game",
-              "Chép các file game .gba (hoặc .zip) vào thư mục misc/roms/gba rồi mở lại app.");
-  }
-  else
-  {
-      gba10_pick_rom(load_filename, 0);
-  }
+  /* MYA Games list (GBC / NES / SNES / Sega run inside it; returns with a GBA game for gpSP) */
+  gba10_pick_rom(load_filename, 0);
 
   SLOG("rom selected: '%s'", load_filename);
   if ( !load_filename[0] )
