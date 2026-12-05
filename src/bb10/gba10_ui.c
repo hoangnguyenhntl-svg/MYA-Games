@@ -686,7 +686,7 @@ int gba10_pick_rom(char *out, int in_game)
 						break;
 					}
 					case HIT_CARD:   /* a tap on a cover never starts the game: only the Chơi button does */
-						if (h->val == 0) say("Bấm nút cam CHƠI để vào game");
+						if (h->val == 0) { /* centre cover: nothing, the orange button plays */ }
 						else { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
 						break;
 					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Trang chủ */
