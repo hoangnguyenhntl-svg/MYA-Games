@@ -38,5 +38,8 @@ const char *mya_lib_dir(const char *what, int sys);        /* misc/gbaemu/<what>
 void     mya_lib_save_thumb(const MyaGame *g, const uint16_t *px, int w, int h, int pitch_px);
 const uint16_t *mya_lib_thumb(MyaGame *g, int *w, int *h); /* cached, NULL if none */
 void     mya_lib_drop_thumb(MyaGame *g);
+/* cover chosen by the player (shown instead of the screenshot), misc/gbaemu/covers/<sys> */
+int      mya_lib_set_cover(MyaGame *g, const uint16_t *px, int w, int h);
+void     mya_lib_clear_cover(MyaGame *g);
 
 #endif

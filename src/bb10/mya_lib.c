@@ -253,30 +253,79 @@ void mya_lib_save_thumb(const MyaGame *g, const uint16_t *px, int w, int h, int 
 	}
 }
 
+static void cover_path(const MyaGame *g, char *out, int n)
+{
+	const char *file = strrchr(g->key, '/');
+	snprintf(out, n, "%s/%s.cover", mya_lib_dir("covers", g->sys), file ? file + 1 : g->key);
+}
+
+/* reads a "MYT1" w h RGB565 file */
+static uint16_t *load_myt(const char *path, int *w, int *h)
+{
+	char magic[4];
+	uint16_t wh[2], *px = 0;
+	FILE *f = fopen(path, "rb");
+	if (!f) return 0;
+	if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "MYT1", 4) && fread(wh, 2, 2, f) == 2 &&
+	    wh[0] > 0 && wh[1] > 0 && wh[0] <= 1024 && wh[1] <= 1024) {
+		px = (uint16_t *)malloc((size_t)wh[0] * wh[1] * 2);
+		if (px && fread(px, 2, (size_t)wh[0] * wh[1], f) != (size_t)wh[0] * wh[1]) { free(px); px = 0; }
+		*w = wh[0]; *h = wh[1];
+	}
+	fclose(f);
+	return px;
+}
+
+/* the card picture: the cover the player chose, else the last screenshot */
 const uint16_t *mya_lib_thumb(MyaGame *g, int *w, int *h)
 {
 	int i = (int)(g - games);
 	if (i < 0 || i >= ngames) return 0;
 	if (!thumb_tried[i]) {
-		char path[512], magic[4];
-		uint16_t wh[2];
-		FILE *f;
+		char path[512];
 		thumb_tried[i] = 1;
-		thumb_path(g, path, sizeof(path));
-		f = fopen(path, "rb");
-		if (f) {
-			if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "MYT1", 4) && fread(wh, 2, 2, f) == 2 &&
-			    wh[0] > 0 && wh[1] > 0 && wh[0] <= 1024 && wh[1] <= 1024) {
-				thumbs[i] = (uint16_t *)malloc((size_t)wh[0] * wh[1] * 2);
-				if (thumbs[i] && fread(thumbs[i], 2, (size_t)wh[0] * wh[1], f) != (size_t)wh[0] * wh[1]) { free(thumbs[i]); thumbs[i] = 0; }
-				thumb_w[i] = wh[0]; thumb_h[i] = wh[1];
-			}
-			fclose(f);
+		cover_path(g, path, sizeof(path));
+		thumbs[i] = load_myt(path, &thumb_w[i], &thumb_h[i]);
+		if (!thumbs[i]) {
+			thumb_path(g, path, sizeof(path));
+			thumbs[i] = load_myt(path, &thumb_w[i], &thumb_h[i]);
 		}
 	}
 	if (!thumbs[i]) return 0;
 	*w = thumb_w[i]; *h = thumb_h[i];
 	return thumbs[i];
+}
+
+int mya_lib_set_cover(MyaGame *g, const uint16_t *px, int w, int h)
+{
+	char path[512], tmp[520];
+	uint16_t wh[2];
+	FILE *f;
+	int ok;
+	if (!g || !px || w <= 0 || h <= 0 || w > 1024 || h > 1024) return 0;
+	cover_path(g, path, sizeof(path));
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	f = fopen(tmp, "wb");
+	if (!f) return 0;
+	wh[0] = (uint16_t)w; wh[1] = (uint16_t)h;
+	fwrite("MYT1", 1, 4, f);
+	fwrite(wh, 2, 2, f);
+	fwrite(px, 2, (size_t)w * h, f);
+	ok = !ferror(f);
+	if (fclose(f) != 0) ok = 0;
+	if (ok) ok = rename(tmp, path) == 0;
+	if (!ok) remove(tmp);
+	mya_lib_drop_thumb(g);
+	return ok;
+}
+
+void mya_lib_clear_cover(MyaGame *g)
+{
+	char path[512];
+	if (!g) return;
+	cover_path(g, path, sizeof(path));
+	remove(path);
+	mya_lib_drop_thumb(g);
 }
 
 void mya_lib_drop_thumb(MyaGame *g)
