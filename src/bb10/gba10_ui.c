@@ -332,6 +332,16 @@ static MyaGame *sel_game(void)
 	return mya_lib_game(list[screen == SCR_HOME ? home_cur : lib_sel]);
 }
 
+/* the game the orange button plays: the selected one, or on Cài đặt the last one played */
+static MyaGame *nav_game(void)
+{
+	int j, best = -1;
+	if (screen != SCR_SET && list_n) return sel_game();
+	for (j = 0; j < mya_lib_count(); j++)
+		if (mya_lib_game(j)->last && (best < 0 || mya_lib_game(j)->last > mya_lib_game(best)->last)) best = j;
+	return best < 0 ? 0 : mya_lib_game(best);
+}
+
 static void say(const char *t)
 {
 	snprintf(toast, sizeof(toast), "%s", t);
@@ -382,10 +392,17 @@ static void draw_nav(MyaCanvas *c)
 		mya_text_center(c, i == screen ? MYA_SEMI : MYA_LIGHT, U(13), cx, y + U(26), names[i], i == screen ? C_INK : C_GREY, 0);
 		hit(cx - U(60), y, U(120), U(70), HIT_NAV, i);
 	}
-	mya_circle(c, U(360), c->h - U(65), U(43), C_HALO, 255);
-	mya_circle(c, U(360), c->h - U(65), U(37), C_ORANGE, 255);
-	mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(75), "CHƠI", C_WHITE, 0);
-	hit(U(316), c->h - U(110), U(88), U(90), HIT_READ, 0);
+	/* the one play button: the selected game, "CHƠI" if never played, "CHƠI TIẾP" otherwise */
+	{
+		MyaGame *g = nav_game();
+		mya_circle(c, U(360), c->h - U(65), U(43), C_HALO, 255);
+		mya_circle(c, U(360), c->h - U(65), U(37), C_ORANGE, 255);
+		if (g && g->last) {
+			mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(84), "CHƠI", C_WHITE, 0);
+			mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(66), "TIẾP", C_WHITE, 0);
+		} else mya_text_center(c, MYA_SEMI, U(13), U(360), c->h - U(75), "CHƠI", C_WHITE, 0);
+		hit(U(316), c->h - U(110), U(88), U(90), HIT_READ, 0);
+	}
 }
 
 static void draw_card(MyaCanvas *c, MyaGame *g, int x, int y, int w, int h, int r, int big, int shadow)
@@ -441,9 +458,6 @@ static void render_home(MyaCanvas *c)
 	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  •  %s%s", a, b, g->saved ? "  •  Có bản lưu" : ""); }
 	else snprintf(line, sizeof(line), "%s", a);
 	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(528), line, C_GREY, U(660));
-	mya_shadow(c, U(258), U(566), U(204), U(46), U(23), U(6), 60);
-	pill(c, U(258), U(566), U(46), U(10), g->last ? "Chơi tiếp" : "Chơi", MYA_SEMI, U(17), C_INK, C_WHITE, U(204));
-	hit(U(258), U(566), U(204), U(46), HIT_PLAY, 0);
 }
 
 static void render_grid(MyaCanvas *c, int top_y)
@@ -665,15 +679,14 @@ int gba10_pick_rom(char *out, int in_game)
 					case HIT_NAV: set_screen(h->val); break;
 					case HIT_SEARCH: searching = !searching; break;
 					case HIT_PLAY: if (play(sel_game(), out)) result = 1; break;
-					case HIT_READ: {   /* the most recently played game */
-						int j, best = -1;
-						for (j = 0; j < mya_lib_count(); j++) if (mya_lib_game(j)->last && (best < 0 || mya_lib_game(j)->last > mya_lib_game(best)->last)) best = j;
-						if (best < 0) say("Chưa chơi game nào");
-						else if (play(mya_lib_game(best), out)) result = 1;
+					case HIT_READ: {   /* orange button: the selected game */
+						MyaGame *g = nav_game();
+						if (!g) say("Chưa có game nào để chơi");
+						else if (play(g, out)) result = 1;
 						break;
 					}
 					case HIT_CARD:   /* a tap on a cover never starts the game: only the Chơi button does */
-						if (h->val == 0) say("Bấm nút Chơi để vào game");
+						if (h->val == 0) say("Bấm nút cam CHƠI để vào game");
 						else { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
 						break;
 					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Trang chủ */
