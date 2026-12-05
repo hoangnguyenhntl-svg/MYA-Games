@@ -10,5 +10,6 @@ void gba10_set_slot(int slot);
 void gba10_next_slot(void);
 int  gba10_rom_count(void);
 int  gba10_pick_rom(char *out, int in_game);
+int  gba10_panel_tap(int screen_x, int screen_y);   /* returns SDLK_0 / SDLK_z / SDLK_x or 0 */
 
 #endif

@@ -155,51 +155,97 @@ static const char *keys_for(int sys)
 	}
 }
 
+/* touch areas of the panel (panel pixels): the Passport has no number row, so the menu, quick
+   save / load and the slots are buttons too */
+enum { PT_MENU = 1, PT_SAVE, PT_LOAD, PT_SLOT };
+typedef struct { int x, y, w, h, kind, val; } PanelHit;
+static PanelHit phits[12];
+static int nphits;
+static void phit(int x, int y, int w, int h, int kind, int val)
+{
+	if (nphits < 12) { PanelHit *p = &phits[nphits++]; p->x = x; p->y = y; p->w = w; p->h = h; p->kind = kind; p->val = val; }
+}
+
 static void panel_render(int pw, int ph)
 {
 	MyaCanvas *c = &panel_c;
 	float k = pw / 720.0f;
-	int x, y, i, sys = game_sys;
+	int x, y, i, w, sys = game_sys;
 	char buf[64], keys[96], *tok, *save;
 	const MyaSystem *ms = &mya_systems[sys];
 #define P(v) ((int)((v) * k + 0.5f))
 	mya_canvas_alloc(c, pw, ph);
 	mya_clear(c, C_DARK);
 	mya_round(c, 0, 0, pw, ph + P(40), P(26), C_WHITE, 255);
+	nphits = 0;
+
+	/* back-to-menu button, top right */
+	w = mya_text_width(MYA_SEMI, P(15), "Về menu") + P(36);
+	pill(c, pw - P(20) - w, P(12), P(38), P(18), "Về menu", MYA_SEMI, P(15), C_INK, C_WHITE, 0);
+	phit(pw - P(20) - w - P(16), 0, w + P(36), P(60), PT_MENU, 0);
 
 	/* title + system badge + clock */
 	x = P(24); y = P(16);
-	x += mya_text(c, MYA_SEMI, P(20), x, y, game_title[0] ? game_title : "MYA Games", C_INK, P(440)) + P(10);
-	pill(c, x, y + P(2), P(24), P(10), ms->label, MYA_SEMI, P(12), ms->badge, C_WHITE, 0);
+	x += mya_text(c, MYA_SEMI, P(20), x, y, game_title[0] ? game_title : "MYA Games", C_INK, pw - w - P(260)) + P(10);
+	x += pill(c, x, y + P(2), P(24), P(10), ms->label, MYA_SEMI, P(12), ms->badge, C_WHITE, 0) + P(10);
 	if (session_start) {   /* minutes only: the panel is redrawn once a minute, not every second (no hitch in game) */
 		long s = (long)(time(0) - session_start);
-		if (s < 60) snprintf(buf, sizeof(buf), "vừa vào game"); else if (s < 3600) snprintf(buf, sizeof(buf), "đã chơi %ld phút", s / 60); else snprintf(buf, sizeof(buf), "đã chơi %ld giờ %ld phút", s / 3600, (s / 60) % 60);
-		mya_text(c, MYA_LIGHT, P(13), pw - P(24) - mya_text_width(MYA_LIGHT, P(13), buf), y + P(6), buf, C_GREY, 0);
+		if (s < 60) snprintf(buf, sizeof(buf), "vừa vào game"); else if (s < 3600) snprintf(buf, sizeof(buf), "%ld phút", s / 60); else snprintf(buf, sizeof(buf), "%ld giờ %ld phút", s / 3600, (s / 60) % 60);
+		if (x + mya_text_width(MYA_LIGHT, P(13), buf) < pw - w - P(30))
+			mya_text(c, MYA_LIGHT, P(13), x, y + P(6), buf, C_GREY, 0);
 	}
 
-	/* save slots */
-	x = P(24); y = P(58);
+	/* save slots (tap to choose) */
+	x = P(24); y = P(62);
 	for (i = 0; i < SLOT_COUNT; i++) {
 		int on = (int)(savestate_slot % SLOT_COUNT) == i;
 		snprintf(buf, sizeof(buf), "Ô %d", i + 1);
-		x += pill(c, x, y, P(40), P(18), buf, on ? MYA_SEMI : MYA_REGULAR, P(14), on ? C_ORANGE : C_FIELD, on ? C_WHITE : C_SOFT, P(96)) + P(8);
+		w = pill(c, x, y, P(40), P(18), buf, on ? MYA_SEMI : MYA_REGULAR, P(14), on ? C_ORANGE : C_FIELD, on ? C_WHITE : C_SOFT, P(96));
+		phit(x - P(4), y - P(8), w + P(8), P(56), PT_SLOT, i);
+		x += w + P(8);
 	}
 
-	/* key hints (or a message) */
+	/* quick save / load buttons (or a message) + key hints */
 	x = P(24); y = P(114);
 	if (panel_msg[0] && SDL_GetTicks() < panel_msg_until) {
-		x += pill(c, x, y, P(30), P(14), panel_msg, MYA_SEMI, P(13), C_ORANGE, C_WHITE, 0) + P(8);
+		x += pill(c, x, y, P(34), P(14), panel_msg, MYA_SEMI, P(13), C_ORANGE, C_WHITE, 0) + P(8);
 	} else {
-		x += pill(c, x, y, P(30), P(12), "Z lưu nhanh", MYA_REGULAR, P(13), C_INK, C_WHITE, 0) + P(8);
-		x += pill(c, x, y, P(30), P(12), "X tải nhanh", MYA_REGULAR, P(13), C_INK, C_WHITE, 0) + P(8);
+		w = pill(c, x, y, P(34), P(14), "Lưu nhanh (Z)", MYA_REGULAR, P(13), C_INK, C_WHITE, 0);
+		phit(x - P(4), y - P(6), w + P(8), P(46), PT_SAVE, 0);
+		x += w + P(8);
+		w = pill(c, x, y, P(34), P(14), "Tải nhanh (X)", MYA_REGULAR, P(13), C_INK, C_WHITE, 0);
+		phit(x - P(4), y - P(6), w + P(8), P(46), PT_LOAD, 0);
+		x += w + P(8);
 	}
-	x += pill_outline(c, x, y, P(30), P(12), "W A S D di chuyển", P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT) + P(8);
+	x += pill_outline(c, x, y, P(34), P(12), "W A S D di chuyển", P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT) + P(8);
 	snprintf(keys, sizeof(keys), "%s", keys_for(sys));
-	y = P(152); x = P(24);
+	y = P(156); x = P(24);
 	for (tok = strtok_r(keys, "|", &save); tok; tok = strtok_r(0, "|", &save))
 		x += pill_outline(c, x, y, P(30), P(12), tok, P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT) + P(8);
-	pill_outline(c, x, y, P(30), P(12), "1-5 ô lưu · 0 về menu", P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT);
 #undef P
+}
+
+/* a touch on the screen while a game runs: returns the key it stands for (SDLK_0 = menu,
+   SDLK_z / SDLK_x = quick save / load), or 0 (slot chosen here, or not on a button) */
+int gba10_panel_tap(int sx, int sy)
+{
+	int sw, sh, pw, ph, i, px, py;
+	video_get_screen(&sw, &sh);
+	video_panel_size(&pw, &ph);
+	if (pw <= 0 || ph <= 0) return 0;
+	px = sx; py = sy - (sh - ph);          /* the panel is the bottom strip of the screen */
+	if (py < 0) return 0;
+	for (i = nphits - 1; i >= 0; i--) {
+		PanelHit *h = &phits[i];
+		if (px < h->x || py < h->y || px >= h->x + h->w || py >= h->y + h->h) continue;
+		switch (h->kind) {
+		case PT_MENU: return SDLK_0;
+		case PT_SAVE: return SDLK_z;
+		case PT_LOAD: return SDLK_x;
+		case PT_SLOT: gba10_set_slot(h->val); return 0;
+		}
+	}
+	return 0;
 }
 
 void gba10_panel_draw(void)
@@ -626,13 +672,16 @@ int gba10_pick_rom(char *out, int in_game)
 						else if (play(mya_lib_game(best), out)) result = 1;
 						break;
 					}
-					case HIT_CARD:
-						if (h->val == 0) { if (play(sel_game(), out)) result = 1; }
+					case HIT_CARD:   /* a tap on a cover never starts the game: only the Chơi button does */
+						if (h->val == 0) say("Bấm nút Chơi để vào game");
 						else { home_cur += h->val; if (home_cur < 0) home_cur = 0; if (home_cur >= list_n) home_cur = list_n - 1; }
 						break;
-					case HIT_CELL:
-						if (lib_sel == h->val) { if (play(sel_game(), out)) result = 1; }
-						else lib_sel = h->val;
+					case HIT_CELL:   /* first tap selects, a second tap opens the game's card on Trang chủ */
+						if (lib_sel == h->val && list_n) {
+							int gi = list[lib_sel], j;
+							set_screen(SCR_HOME);
+							for (j = 0; j < list_n; j++) if (list[j] == gi) home_cur = j;
+						} else lib_sel = h->val;
 						break;
 					}
 					break;

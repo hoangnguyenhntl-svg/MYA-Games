@@ -912,7 +912,25 @@ u32 update_input()
           quit();
           break;
 
+#ifdef BB10_BUILD
+      /* MYA Games: the panel's touch buttons (menu, quick save / load) act like their keys -
+         the Passport has no number row for 0 */
+      case SDL_MOUSEBUTTONDOWN:
+      {
+        int tap = gba10_panel_tap(event.button.x, event.button.y);
+        if (!tap) break;
+        memset(&event, 0, sizeof(event));
+        event.type = SDL_KEYDOWN;
+        event.key.type = SDL_KEYDOWN;
+        event.key.keysym.sym = (SDLKey)tap;
+        goto gba10_keydown;
+      }
+#endif
+
       case SDL_KEYDOWN:
+#ifdef BB10_BUILD
+      gba10_keydown:
+#endif
       {
         if(event.key.keysym.sym == SDLK_ESCAPE)
         {

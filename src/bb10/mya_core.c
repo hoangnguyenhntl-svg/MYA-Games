@@ -443,6 +443,12 @@ int mya_core_run(MyaGame *g)
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
 			if (e.type == SDL_QUIT) { quit = 2; break; }
+			if (e.type == SDL_MOUSEBUTTONDOWN) {   /* panel buttons: menu, quick save / load, slots */
+				int tap = gba10_panel_tap(e.button.x, e.button.y);
+				if (!tap) continue;
+				e.type = SDL_KEYDOWN;
+				e.key.keysym.sym = (SDLKey)tap;
+			}
 			if (e.type == SDL_KEYDOWN) {
 				SDLKey k = e.key.keysym.sym;
 				int b = key_bit(k);
