@@ -1191,25 +1191,46 @@ static void play_bg(MyaCanvas *c, MyaGame *g)
 	}
 	mya_canvas_alloc(&plbg, c->w, c->h);
 	if (!plbg.px) return;
-	for (y = 0; y < c->h; y++) {
-		float fy = (float)y * (BLUR_N - 1) / (c->h - 1), wy;
-		int j0 = (int)fy, j1 = j0 + 1 < BLUR_N ? j0 + 1 : j0;
-		/* darker towards the bottom, for the white text and the hints */
-		float yy = (float)y / c->h, shade = yy < 0.45f ? 0.62f - 0.10f * yy / 0.45f : 0.52f - 0.36f * (yy - 0.45f) / 0.55f;
-		uint16_t *row = plbg.px + y * c->w;
-		wy = fy - j0;
-		for (x = 0; x < c->w; x++) {
-			float fx = (float)x * (BLUR_N - 1) / (c->w - 1), wx;
-			int i0 = (int)fx, i1 = i0 + 1 < BLUR_N ? i0 + 1 : i0, ch;
-			int v[3];
-			wx = fx - i0;
-			for (ch = 0; ch < 3; ch++) {
-				float top = gr[j0][i0][ch] * (1 - wx) + gr[j0][i1][ch] * wx;
-				float bot = gr[j1][i0][ch] * (1 - wx) + gr[j1][i1][ch] * wx;
-				v[ch] = (int)((top * (1 - wy) + bot * wy) * shade + 8);   /* + a little navy lift */
+	{
+		/* top ~2/3: the cover itself, sharp (bilinear from the centre-cropped thumbnail), a little
+		   darkened for the white text; then it melts into the blurred colours; the bottom third is
+		   blurred and dark under the cover row and the hints (like the reference) */
+		int side = t ? (tw < th ? tw : th) : 0, ox = t ? (tw - side) / 2 : 0, oy = t ? (th - side) / 2 : 0;
+		for (y = 0; y < c->h; y++) {
+			float fy = (float)y * (BLUR_N - 1) / (c->h - 1), wy;
+			int j0 = (int)fy, j1 = j0 + 1 < BLUR_N ? j0 + 1 : j0;
+			float yy = (float)y / c->h;
+			float sharp = !t ? 0.0f : yy < 0.52f ? 1.0f : yy < 0.74f ? 1.0f - (yy - 0.52f) / 0.22f : 0.0f;
+			float shade = yy < 0.52f ? 0.66f - 0.08f * yy / 0.52f : 0.58f - 0.40f * (yy - 0.52f) / 0.48f;
+			float sy = t ? (oy + (float)y * (side - 1) / (c->h - 1)) : 0, wsy;
+			int sy0 = (int)sy, sy1 = t && sy0 + 1 < th ? sy0 + 1 : sy0;
+			uint16_t *row = plbg.px + y * c->w;
+			wy = fy - j0; wsy = sy - sy0;
+			sharp = sharp * sharp * (3 - 2 * sharp);   /* smooth step */
+			for (x = 0; x < c->w; x++) {
+				float fx = (float)x * (BLUR_N - 1) / (c->w - 1), wx;
+				int i0 = (int)fx, i1 = i0 + 1 < BLUR_N ? i0 + 1 : i0, ch;
+				int v[3];
+				float sv[3] = { 0, 0, 0 };
+				wx = fx - i0;
+				if (sharp > 0.0f) {
+					float sx = ox + (float)x * (side - 1) / (c->w - 1), wsx = sx - (int)sx;
+					int sx0 = (int)sx, sx1 = sx0 + 1 < tw ? sx0 + 1 : sx0;
+					uint16_t p00 = t[sy0 * tw + sx0], p01 = t[sy0 * tw + sx1], p10 = t[sy1 * tw + sx0], p11 = t[sy1 * tw + sx1];
+#define CH(p, k) ((k) == 0 ? ((p) >> 11 & 31) * 8.226f : (k) == 1 ? ((p) >> 5 & 63) * 4.048f : ((p) & 31) * 8.226f)
+					for (ch = 0; ch < 3; ch++)
+						sv[ch] = (CH(p00, ch) * (1 - wsx) + CH(p01, ch) * wsx) * (1 - wsy) + (CH(p10, ch) * (1 - wsx) + CH(p11, ch) * wsx) * wsy;
+#undef CH
+				}
+				for (ch = 0; ch < 3; ch++) {
+					float top = gr[j0][i0][ch] * (1 - wx) + gr[j0][i1][ch] * wx;
+					float bot = gr[j1][i0][ch] * (1 - wx) + gr[j1][i1][ch] * wx;
+					float blur = top * (1 - wy) + bot * wy;
+					v[ch] = (int)((sv[ch] * sharp + blur * (1 - sharp)) * shade + 8);   /* + a little navy lift */
+				}
+				v[2] += 10;
+				row[x] = (uint16_t)(((v[0] > 255 ? 255 : v[0]) >> 3) << 11 | ((v[1] > 255 ? 255 : v[1]) >> 2) << 5 | ((v[2] > 255 ? 255 : v[2]) >> 3));
 			}
-			v[2] += 10;
-			row[x] = (uint16_t)(((v[0] > 255 ? 255 : v[0]) >> 3) << 11 | ((v[1] > 255 ? 255 : v[1]) >> 2) << 5 | ((v[2] > 255 ? 255 : v[2]) >> 3));
 		}
 	}
 	plbg_game = g;
