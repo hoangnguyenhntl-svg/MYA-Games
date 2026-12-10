@@ -932,6 +932,15 @@ u32 update_input()
       gba10_keydown:
 #endif
       {
+#ifdef BB10_BUILD
+        /* MYA Games 2.4: H = the guide sheet (pauses); it may hand back quick save / load / menu */
+        if (event.key.keysym.sym == SDLK_h)
+        {
+          int r = gba10_guide();
+          if (!r) break;
+          event.key.keysym.sym = (SDLKey)r;
+        }
+#endif
         if(event.key.keysym.sym == SDLK_ESCAPE)
         {
           quit();

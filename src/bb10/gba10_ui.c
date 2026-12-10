@@ -111,6 +111,7 @@ static MyaCanvas panel_c;
 static int  panel_dirty = 1;
 static char game_title[160] = "";
 static int  game_sys = SYS_GBA;
+static int  game_fw = 240, game_fh = 160;     /* size of the running game picture */
 static char panel_msg[96] = "";
 static u32  panel_msg_until = 0;
 static time_t session_start = 0;
@@ -133,6 +134,7 @@ void gba10_panel_set_game(const char *path)
 	}
 	session_start = time(0);
 	if (game_sys == SYS_GBA) snprintf(gba_path, sizeof(gba_path), "%s", path);
+	if (game_sys == SYS_GBA) { game_fw = 240; game_fh = 160; }
 	panel_dirty = 1;
 }
 
@@ -149,130 +151,441 @@ void gba10_panel_message(const char *msg)
 
 void gba10_panel_refresh(void) { panel_dirty = 1; }
 
-static const char *keys_for(int sys)
+/* ---- 2.4 in-game screen (approved layout A, app style): a full-screen frame picture drawn under
+   the game - system tile, game name, time played, clock + date on top; the game in an ink border;
+   "Hướng dẫn" and "Home" below. "Hướng dẫn" (or H) pauses and opens the guide sheet: save slots,
+   quick save / load, display mode, the system's keys. Display modes per system: Vừa khung (frame),
+   Kéo giãn (stretch to the screen), Phóng to (fill the screen, sides cut); in the last two only two
+   small round buttons stay, bottom right. */
+
+/* keys of each system: "caps|action" entries, caps separated by spaces */
+static const char *const *guide_keys(int sys, int *n)
 {
+	static const char *const gba[]  = { "W A S D|Di chuyển", "L K|Nút A · B", "Q P|Vai L · R", "Space|Start", "Enter|Select" };
+	static const char *const snes[] = { "W A S D|Di chuyển", "L K|Nút A · B", "O I|Nút X · Y", "Q P|Vai L · R", "Space|Start", "Enter|Select" };
+	static const char *const sega[] = { "W A S D|Di chuyển", "I K L|Nút A · B · C", "Space|Start" };
+	static const char *const ps1[]  = { "W A S D|Di chuyển", "L K|Tròn · X", "O I|Tam giác · Vuông", "Q P|L1 · R1", "E U|L2 · R2", "Space|Start", "Enter|Select" };
+	static const char *const arc[]  = { "W A S D|Di chuyển", "L K O I|Nút 1 - 4", "Enter|Bỏ xu", "Space|Start" };
+	static const char *const dflt[] = { "W A S D|Di chuyển", "L K|Nút A · B", "Space|Start", "Enter|Select" };
 	switch (sys) {
-	case SYS_SNES: return "L / K  A · B|O / I  X · Y|Q / P  L · R";
-	case SYS_SEGA: return "I / K / L  A · B · C|Space  Start";
-	case SYS_PS1:  return "L / K  Tròn · X|O / I  Tam giác · Vuông|Q P  L1 R1|E U  L2 R2";
-	case SYS_ARCADE: return "L K O I  nút 1-4|Enter  bỏ xu|Space  Start";
-	case SYS_GBA:  return "L / K  A · B|Q / P  L · R";
-	default:       return "L / K  A · B|Space  Start";
+	case SYS_GBA:    *n = 5; return gba;
+	case SYS_SNES:   *n = 6; return snes;
+	case SYS_SEGA:   *n = 3; return sega;
+	case SYS_PS1:    *n = 7; return ps1;
+	case SYS_ARCADE: *n = 4; return arc;
+	default:         *n = 4; return dflt;
 	}
 }
 
-/* touch areas of the panel (panel pixels): the Passport has no number row, so the menu, quick
-   save / load and the slots are buttons too */
-enum { PT_MENU = 1, PT_SAVE, PT_LOAD, PT_SLOT };
+/* display mode per system, misc/gbaemu/view.txt (one digit per system) */
+#define VIEW_CFG "/accounts/1000/shared/misc/gbaemu/view.txt"
+static char view_of[SYS_COUNT];
+static int  view_loaded = 0;
+static void view_load(void)
+{
+	FILE *f;
+	int i;
+	if (view_loaded) return;
+	view_loaded = 1;
+	f = fopen(VIEW_CFG, "r");
+	if (!f) return;
+	for (i = 0; i < SYS_COUNT; i++) { int ch = fgetc(f); if (ch >= '0' && ch <= '2') view_of[i] = (char)(ch - '0'); }
+	fclose(f);
+}
+static void view_save(void)
+{
+	FILE *f = fopen(VIEW_CFG, "w");
+	int i;
+	if (!f) return;
+	for (i = 0; i < SYS_COUNT; i++) fputc('0' + view_of[i], f);
+	fputc('\n', f);
+	fclose(f);
+}
+static int cur_view(void) { view_load(); return view_of[game_sys]; }
+
+void gba10_panel_game_size(int w, int h)
+{
+	if (w > 0 && h > 0 && (w != game_fw || h != game_fh)) { game_fw = w; game_fh = h; panel_dirty = 1; }
+}
+
+/* touch areas while a game runs (screen pixels) */
+enum { PT_MENU = 1, PT_GUIDE };
 typedef struct { int x, y, w, h, kind, val; } PanelHit;
-static PanelHit phits[12];
+static PanelHit phits[8];
 static int nphits;
 static void phit(int x, int y, int w, int h, int kind, int val)
 {
-	if (nphits < 12) { PanelHit *p = &phits[nphits++]; p->x = x; p->y = y; p->w = w; p->h = h; p->kind = kind; p->val = val; }
+	if (nphits < 8) { PanelHit *p = &phits[nphits++]; p->x = x; p->y = y; p->w = w; p->h = h; p->kind = kind; p->val = val; }
 }
 
+/* small vector icons in app style */
+static void icon_house(MyaCanvas *c, int cx, int cy, int s, uint32_t rgb)
+{
+	int j, roof = s * 45 / 100, bw = s * 70 / 100, bh = s * 42 / 100, top = cy - s / 2;
+	for (j = 0; j < roof; j++) {   /* roof: a triangle, one row at a time */
+		int w = s * j / roof;
+		mya_rect(c, cx - w / 2, top + j, w, 1, rgb, 255);
+	}
+	mya_rect(c, cx - bw / 2, top + roof, bw, bh, rgb, 255);
+}
+static void icon_door(MyaCanvas *c, int cx, int cy, int s, uint32_t bg)
+{
+	int top = cy - s / 2, roof = s * 45 / 100, bh = s * 42 / 100;
+	mya_rect(c, cx - s / 10, top + roof + bh - s * 24 / 100, s / 5, s * 24 / 100, bg, 255);
+}
+
+/* "?" in a circle */
+static void icon_help(MyaCanvas *c, int cx, int cy, int r, uint32_t bg, uint32_t fg)
+{
+	mya_circle(c, cx, cy, r, bg, 255);
+	mya_text_center(c, MYA_SEMI, r * 13 / 10, cx, cy - r * 85 / 100, "?", fg, 0);
+}
+
+static void game_info(char *sub, int n)
+{
+	char t[48] = "vừa vào game";
+	if (session_start) {
+		long s = (long)(time(0) - session_start);
+		if (s >= 3600) snprintf(t, sizeof(t), "đã chơi %ld giờ %ld phút", s / 3600, (s / 60) % 60);
+		else if (s >= 60) snprintf(t, sizeof(t), "đã chơi %ld phút", s / 60);
+	}
+	snprintf(sub, n, "%s  ·  Ô lưu %d", t, (int)(savestate_slot % SLOT_COUNT) + 1);
+}
+
+/* the frame picture (whole screen) */
 static void panel_render(int pw, int ph)
 {
 	MyaCanvas *c = &panel_c;
 	float k = pw / 720.0f;
-	int x, y, i, w, sys = game_sys;
-	char buf[64], keys[96], *tok, *save;
-	const MyaSystem *ms = &mya_systems[sys];
+	int x, w, r[4], b;
+	char buf[96];
+	const MyaSystem *ms = &mya_systems[game_sys];
+	time_t now = time(0);
+	struct tm tmv;
+	static const char *wd[7] = { "Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy" };
 #define P(v) ((int)((v) * k + 0.5f))
 	mya_canvas_alloc(c, pw, ph);
-	mya_clear(c, C_DARK);
-	mya_round(c, 0, 0, pw, ph + P(40), P(26), C_WHITE, 255);
+	mya_clear(c, C_WHITE);
 	nphits = 0;
 
-	/* back-to-menu button, top right */
-	w = mya_text_width(MYA_SEMI, P(15), "Về menu") + P(36);
-	pill(c, pw - P(20) - w, P(12), P(38), P(18), "Về menu", MYA_SEMI, P(15), C_INK, C_WHITE, 0);
-	phit(pw - P(20) - w - P(16), 0, w + P(36), P(60), PT_MENU, 0);
+	/* top: system tile, name, time played; clock + date on the right */
+	mya_round(c, P(22), P(18), P(58), P(58), P(16), ms->badge, 255);
+	mya_text_center(c, MYA_SEMI, P(15), P(51), P(36), ms->label, C_WHITE, P(54));
+	localtime_r(&now, &tmv);
+	snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+	w = mya_text_width(MYA_SEMI, P(32), buf);
+	mya_text(c, MYA_SEMI, P(32), pw - P(24) - w, P(12), buf, C_INK, 0);
+	snprintf(buf, sizeof(buf), "%s, %02d/%02d/%d", wd[tmv.tm_wday], tmv.tm_mday, tmv.tm_mon + 1, tmv.tm_year + 1900);
+	b = mya_text_width(MYA_LIGHT, P(14), buf);
+	mya_text(c, MYA_LIGHT, P(14), pw - P(24) - b, P(56), buf, C_GREY, 0);
+	if (b < w) b = w;
+	mya_text(c, MYA_SEMI, P(23), P(94), P(18), game_title[0] ? game_title : "MYA Games", C_INK, pw - P(94) - P(40) - b);
+	game_info(buf, sizeof(buf));
+	mya_text(c, MYA_LIGHT, P(14), P(95), P(54), buf, C_GREY, pw - P(95) - P(40) - b);
 
-	/* title + system badge + clock */
-	x = P(24); y = P(16);
-	x += mya_text(c, MYA_SEMI, P(20), x, y, game_title[0] ? game_title : "MYA Games", C_INK, pw - w - P(260)) + P(10);
-	x += pill(c, x, y + P(2), P(24), P(10), ms->label, MYA_SEMI, P(12), ms->badge, C_WHITE, 0) + P(10);
-	if (session_start) {   /* minutes only: the panel is redrawn once a minute, not every second (no hitch in game) */
-		long s = (long)(time(0) - session_start);
-		if (s < 60) snprintf(buf, sizeof(buf), "vừa vào game"); else if (s < 3600) snprintf(buf, sizeof(buf), "%ld phút", s / 60); else snprintf(buf, sizeof(buf), "%ld giờ %ld phút", s / 3600, (s / 60) % 60);
-		if (x + mya_text_width(MYA_LIGHT, P(13), buf) < pw - w - P(30))
-			mya_text(c, MYA_LIGHT, P(13), x, y + P(6), buf, C_GREY, 0);
-	}
+	/* the game's place: an ink border around the rectangle the GPU will fill */
+	video_set_game_area(P(22), P(96), pw - P(44), P(508));
+	video_game_rect(game_fw, game_fh, r);
+	mya_round(c, r[0] - P(8), r[1] - P(8), r[2] + P(16), r[3] + P(16), P(16), C_INK, 255);
 
-	/* save slots (tap to choose) */
-	x = P(24); y = P(62);
-	for (i = 0; i < SLOT_COUNT; i++) {
-		int on = (int)(savestate_slot % SLOT_COUNT) == i;
-		snprintf(buf, sizeof(buf), "Ô %d", i + 1);
-		w = pill(c, x, y, P(40), P(18), buf, on ? MYA_SEMI : MYA_REGULAR, P(14), on ? C_ORANGE : C_FIELD, on ? C_WHITE : C_SOFT, P(96));
-		phit(x - P(4), y - P(8), w + P(8), P(56), PT_SLOT, i);
-		x += w + P(8);
+	/* bottom: message or hint on the left, Hướng dẫn + Home on the right */
+	{
+		int by = P(632), bh = P(56), hw, gw;
+		const char *home = "Home", *guide = "Hướng dẫn";
+		hw = P(56) + mya_text_width(MYA_SEMI, P(16), home) + P(22);
+		gw = P(56) + mya_text_width(MYA_SEMI, P(16), guide) + P(22);
+		x = pw - P(22) - hw;
+		mya_round(c, x, by, hw, bh, bh / 2, C_INK, 255);
+		icon_house(c, x + P(30), by + bh / 2, P(22), C_WHITE);
+		icon_door(c, x + P(30), by + bh / 2, P(22), C_INK);
+		mya_text(c, MYA_SEMI, P(16), x + P(50), by + (bh - P(16) * 13 / 10) / 2, home, C_WHITE, 0);
+		phit(x - P(6), by - P(10), hw + P(12), bh + P(20), PT_MENU, 0);
+		x -= gw + P(12);
+		mya_round(c, x, by, gw, bh, bh / 2, C_FIELD, 255);
+		icon_help(c, x + P(30), by + bh / 2, P(14), C_INK, C_WHITE);
+		mya_text(c, MYA_SEMI, P(16), x + P(52), by + (bh - P(16) * 13 / 10) / 2, guide, C_INK, 0);
+		phit(x - P(6), by - P(10), gw + P(12), bh + P(20), PT_GUIDE, 0);
+		if (panel_msg[0] && SDL_GetTicks() < panel_msg_until)
+			pill(c, P(22), by + P(8), P(40), P(18), panel_msg, MYA_SEMI, P(14), C_ORANGE, C_WHITE, 0);
+		else
+			mya_text(c, MYA_LIGHT, P(13), P(24), by + P(18), "H  hướng dẫn  ·  Z lưu  ·  X tải", C_GREY, x - P(40));
 	}
-
-	/* quick save / load buttons (or a message) + key hints */
-	x = P(24); y = P(114);
-	if (panel_msg[0] && SDL_GetTicks() < panel_msg_until) {
-		x += pill(c, x, y, P(34), P(14), panel_msg, MYA_SEMI, P(13), C_ORANGE, C_WHITE, 0) + P(8);
-	} else {
-		w = pill(c, x, y, P(34), P(14), "Lưu nhanh (Z)", MYA_REGULAR, P(13), C_INK, C_WHITE, 0);
-		phit(x - P(4), y - P(6), w + P(8), P(46), PT_SAVE, 0);
-		x += w + P(8);
-		w = pill(c, x, y, P(34), P(14), "Tải nhanh (X)", MYA_REGULAR, P(13), C_INK, C_WHITE, 0);
-		phit(x - P(4), y - P(6), w + P(8), P(46), PT_LOAD, 0);
-		x += w + P(8);
-	}
-	x += pill_outline(c, x, y, P(34), P(12), "W A S D di chuyển", P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT) + P(8);
-	snprintf(keys, sizeof(keys), "%s", keys_for(sys));
-	y = P(156); x = P(24);
-	for (tok = strtok_r(keys, "|", &save); tok; tok = strtok_r(0, "|", &save))
-		x += pill_outline(c, x, y, P(30), P(12), tok, P(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT) + P(8);
 #undef P
 }
 
-/* a touch on the screen while a game runs: returns the key it stands for (SDLK_0 = menu,
-   SDLK_z / SDLK_x = quick save / load), or 0 (slot chosen here, or not on a button) */
-int gba10_panel_tap(int sx, int sy)
+/* round buttons for the full-screen modes (blended layer) + a message pill */
+#define LAYER_TRAY 12
+#define LAYER_MSG  13
+static int tray_w = 0, tray_h = 0, tray_ready = 0;
+static int msg_w = 0, msg_h = 0;
+static char msg_shown[96] = "";
+
+/* colour canvas + coverage mask (white = opaque) -> RGBA layer */
+static void upload_rgba(int id, const MyaCanvas *col, const MyaCanvas *mask)
 {
-	int sw, sh, pw, ph, i, px, py;
-	video_get_screen(&sw, &sh);
-	video_panel_size(&pw, &ph);
-	if (pw <= 0 || ph <= 0) return 0;
-	px = sx; py = sy - (sh - ph);          /* the panel is the bottom strip of the screen */
-	if (py < 0) return 0;
-	for (i = nphits - 1; i >= 0; i--) {
-		PanelHit *h = &phits[i];
-		if (px < h->x || py < h->y || px >= h->x + h->w || py >= h->y + h->h) continue;
-		switch (h->kind) {
-		case PT_MENU: return SDLK_0;
-		case PT_SAVE: return SDLK_z;
-		case PT_LOAD: return SDLK_x;
-		case PT_SLOT: gba10_set_slot(h->val); return 0;
-		}
+	static uint8_t *buf = 0;
+	static int bufn = 0;
+	int i, n = col->w * col->h;
+	if (!col->px || !mask->px || mask->w != col->w || mask->h != col->h) return;
+	if (bufn < n) { free(buf); buf = (uint8_t *)malloc((size_t)n * 4); bufn = buf ? n : 0; if (!buf) return; }
+	for (i = 0; i < n; i++) {
+		uint16_t p = col->px[i], m = mask->px[i];
+		buf[i * 4 + 0] = (uint8_t)(((p >> 11) & 31) * 255 / 31);
+		buf[i * 4 + 1] = (uint8_t)(((p >> 5) & 63) * 255 / 63);
+		buf[i * 4 + 2] = (uint8_t)((p & 31) * 255 / 31);
+		buf[i * 4 + 3] = (uint8_t)(((m >> 5) & 63) * 255 / 63);
 	}
-	return 0;
+	video_layer_upload_rgba(id, buf, col->w, col->h);
 }
 
-void gba10_panel_draw(void)
+static MyaCanvas tray_c, tray_m;
+static void tray_build(void)
 {
-	int upload = 0, pw, ph;
-	video_panel_size(&pw, &ph);
-	if (pw <= 0 || ph <= 0) return;
+	int s = (int)(64 * K + 0.5f), gap = (int)(10 * K + 0.5f);
+	tray_w = s * 2 + gap; tray_h = s;
+	mya_canvas_alloc(&tray_c, tray_w, tray_h); mya_canvas_alloc(&tray_m, tray_w, tray_h);
+	if (!tray_c.px || !tray_m.px) return;
+	mya_clear(&tray_c, C_INK); mya_clear(&tray_m, 0);
+	mya_circle(&tray_m, s / 2, s / 2, s / 2, C_WHITE, 205);
+	mya_circle(&tray_m, s + gap + s / 2, s / 2, s / 2, C_WHITE, 205);
+	mya_text_center(&tray_c, MYA_SEMI, s / 2, s / 2, s / 2 - s * 36 / 100, "?", C_WHITE, 0);
+	icon_house(&tray_c, s + gap + s / 2, s / 2, s * 40 / 100, C_WHITE);
+	icon_door(&tray_c, s + gap + s / 2, s / 2, s * 40 / 100, C_INK);
+	/* the icons must stay opaque on the 80 % tray */
+	mya_text_center(&tray_m, MYA_SEMI, s / 2, s / 2, s / 2 - s * 36 / 100, "?", C_WHITE, 0);
+	icon_house(&tray_m, s + gap + s / 2, s / 2, s * 40 / 100, C_WHITE);
+	upload_rgba(LAYER_TRAY, &tray_c, &tray_m);
+	tray_ready = 1;
+}
+
+static MyaCanvas msg_c, msg_m;
+static void msg_build(const char *t)
+{
+	int h = (int)(44 * K + 0.5f), fs = (int)(15 * K + 0.5f);
+	msg_w = mya_text_width(MYA_SEMI, fs, t) + h; msg_h = h;
+	mya_canvas_alloc(&msg_c, msg_w, msg_h); mya_canvas_alloc(&msg_m, msg_w, msg_h);
+	if (!msg_c.px || !msg_m.px) return;
+	mya_clear(&msg_c, C_ORANGE); mya_clear(&msg_m, 0);
+	mya_round(&msg_m, 0, 0, msg_w, msg_h, msg_h / 2, C_WHITE, 255);
+	mya_text(&msg_c, MYA_SEMI, fs, h / 2, (h - fs * 13 / 10) / 2, t, C_WHITE, 0);
+	upload_rgba(LAYER_MSG, &msg_c, &msg_m);
+	snprintf(msg_shown, sizeof(msg_shown), "%s", t);
+}
+
+/* under the game: the frame (frame mode) - called by the video code after clearing the screen */
+void gba10_frame_under(void)
+{
+	int sw, sh, upload = 0;
+	video_get_screen(&sw, &sh);
+	if (sw <= 0 || sh <= 0) return;
 	ui_init();
+	K = sw / 720.0f;
+	video_set_view_mode(cur_view());
+	if (cur_view() != 0) { video_set_game_area(0, 0, 0, 0); return; }
 	if (panel_msg[0] && panel_msg_until && SDL_GetTicks() >= panel_msg_until) {
 		panel_msg[0] = 0; panel_msg_until = 0; panel_dirty = 1;
 	}
-	if (session_start) {
-		long now = (long)(time(0) - session_start) / 60;
-		if (now != last_clock) { last_clock = now; panel_dirty = 1; }
+	{   /* the clock and the minutes played change once a minute */
+		long m = (long)(time(0) / 60);
+		if (m != last_clock) { last_clock = m; panel_dirty = 1; }
 	}
-	if (panel_dirty || panel_c.w != pw || panel_c.h != ph) {
-		panel_render(pw, ph);
+	if (panel_dirty || panel_c.w != sw || panel_c.h != sh) {
+		panel_render(sw, sh);
 		panel_dirty = 0;
 		upload = 1;
 	}
-	video_draw_ui(panel_c.px, panel_c.w, panel_c.h, upload, 0);
+	video_draw_ui(panel_c.px, panel_c.w, panel_c.h, upload, 1);
+}
+
+/* over the game: the two round buttons + messages in the full-screen modes */
+void gba10_panel_draw(void)
+{
+	int sw, sh;
+	if (cur_view() == 0) return;
+	video_get_screen(&sw, &sh);
+	ui_init();
+	K = sw / 720.0f;
+	if (!tray_ready) tray_build();
+	nphits = 0;
+	{
+		int x = sw - tray_w - (int)(14 * K), y = sh - tray_h - (int)(14 * K), s = tray_h;
+		video_layer_draw(LAYER_TRAY, x, y, tray_w, tray_h);
+		phit(x - (int)(8 * K), y - (int)(8 * K), s + (int)(12 * K), s + (int)(16 * K), PT_GUIDE, 0);
+		phit(x + tray_w - s - (int)(4 * K), y - (int)(8 * K), s + (int)(12 * K), s + (int)(16 * K), PT_MENU, 0);
+	}
+	if (panel_msg[0] && SDL_GetTicks() < panel_msg_until) {
+		if (strcmp(msg_shown, panel_msg)) msg_build(panel_msg);
+		video_layer_draw(LAYER_MSG, (sw - msg_w) / 2, (int)(20 * K), msg_w, msg_h);
+	}
+}
+
+/* ---- the guide sheet (game paused) */
+enum { GH_CLOSE = 1, GH_SLOT, GH_SAVE, GH_LOAD, GH_VIEW, GH_MENU };
+static PanelHit ghits[24];
+static int nghits;
+static void ghit(int x, int y, int w, int h, int kind, int val)
+{
+	if (nghits < 24) { PanelHit *p = &ghits[nghits++]; p->x = x; p->y = y; p->w = w; p->h = h; p->kind = kind; p->val = val; }
+}
+
+static int keycap(MyaCanvas *c, int x, int y, const char *t)
+{
+	int h = U(32), w = mya_text_width(MYA_SEMI, U(14), t) + U(18);
+	if (w < h) w = h;
+	mya_round(c, x, y, w, h, U(8), MYA_RGB(0xDA, 0xDA, 0xDF), 255);
+	mya_round(c, x, y, w, h - U(3), U(8), C_FIELD, 255);
+	mya_text_center(c, MYA_SEMI, U(14), x + w / 2, y + (h - U(3) - U(14) * 13 / 10) / 2, t, C_INK, 0);
+	return w;
+}
+
+static MyaCanvas guide_c;
+static void guide_render(void)
+{
+	MyaCanvas *c = &guide_c;
+	const MyaSystem *ms = &mya_systems[game_sys];
+	int i, x, y, n, w, sy = U(132);
+	char buf[96];
+	const char *const *keys;
+	static const char *views[3] = { "Vừa khung", "Kéo giãn", "Phóng to" };
+	nghits = 0;
+	mya_clear(c, C_DARK);
+	/* paused game: name on the dark top */
+	mya_text(c, MYA_LIGHT, U(14), U(28), U(24), "Đang tạm dừng", C_GREY, 0);
+	w = mya_text(c, MYA_SEMI, U(26), U(28), U(46), game_title[0] ? game_title : "MYA Games", C_WHITE, U(560));
+	pill(c, U(28), U(92), U(26), U(10), ms->label, MYA_SEMI, U(12), ms->badge, C_WHITE, 0);
+	game_info(buf, sizeof(buf));
+	mya_text(c, MYA_LIGHT, U(14), U(28) + mya_text_width(MYA_SEMI, U(12), ms->label) + U(32), U(95), buf, C_GREY, U(560));
+	(void)w;
+
+	/* the sheet */
+	mya_round(c, U(14), sy, c->w - U(28), c->h - sy - U(14), U(26), C_WHITE, 255);
+	mya_circle(c, c->w - U(56), sy + U(40), U(24), C_FIELD, 255);
+	mya_text_center(c, MYA_SEMI, U(20), c->w - U(56), sy + U(26), "×", C_INK, 0);
+	ghit(c->w - U(96), sy, U(82), U(80), GH_CLOSE, 0);
+
+	y = sy + U(22);
+	mya_text(c, MYA_LIGHT, U(13), U(38), y, "Ô lưu", C_GREY, 0);
+	y += U(26); x = U(38);
+	for (i = 0; i < SLOT_COUNT; i++) {
+		int on = (int)(savestate_slot % SLOT_COUNT) == i;
+		snprintf(buf, sizeof(buf), "Ô %d", i + 1);
+		w = pill(c, x, y, U(44), U(22), buf, on ? MYA_SEMI : MYA_REGULAR, U(15), on ? C_ORANGE : C_FIELD, on ? C_WHITE : C_SOFT, U(76));
+		ghit(x - U(4), y - U(6), w + U(8), U(56), GH_SLOT, i);
+		x += w + U(10);
+	}
+	y += U(56); x = U(38);
+	w = pill(c, x, y, U(44), U(24), "Lưu nhanh", MYA_SEMI, U(15), C_INK, C_WHITE, 0);
+	ghit(x - U(4), y - U(6), w + U(8), U(56), GH_SAVE, 0); x += w + U(10);
+	w = pill(c, x, y, U(44), U(24), "Tải nhanh", MYA_SEMI, U(15), C_INK, C_WHITE, 0);
+	ghit(x - U(4), y - U(6), w + U(8), U(56), GH_LOAD, 0); x += w + U(10);
+	w = pill_outline(c, x, y, U(44), U(22), "Về menu", U(15), MYA_RGB(0xDA, 0xDA, 0xDF), C_INK);
+	ghit(x - U(4), y - U(6), w + U(8), U(56), GH_MENU, 0);
+
+	y += U(66);
+	mya_text(c, MYA_LIGHT, U(13), U(38), y, "Kiểu hiển thị", C_GREY, 0);
+	y += U(26); x = U(38);
+	for (i = 0; i < 3; i++) {
+		int on = cur_view() == i;
+		w = pill(c, x, y, U(42), U(20), views[i], on ? MYA_SEMI : MYA_REGULAR, U(14), on ? C_ORANGE : C_FIELD, on ? C_WHITE : C_SOFT, U(120));
+		ghit(x - U(4), y - U(6), w + U(8), U(54), GH_VIEW, i);
+		x += w + U(10);
+	}
+	y += U(62);
+	mya_rect(c, U(38), y, c->w - U(76), U(1) > 1 ? U(1) : 1, C_LINE, 255);
+	y += U(14);
+	mya_text(c, MYA_LIGHT, U(13), U(38), y, "Phím điều khiển", C_GREY, 0);
+	y += U(28);
+	keys = guide_keys(game_sys, &n);
+	{
+		/* system keys, then the common ones, in two columns */
+		static const char *const common[] = { "Z X|Lưu · Tải nhanh", "1 - 5|Chọn ô lưu", "H|Hướng dẫn", "0|Về menu" };
+		int total = n + 4, rows = (total + 1) / 2, row_h = U(40);
+		for (i = 0; i < total; i++) {
+			const char *e = i < n ? keys[i] : common[i - n];
+			char caps[48], *tok, *save, *bar;
+			int cx = U(38) + (i / rows) * U(330), cy = y + (i % rows) * row_h;
+			snprintf(caps, sizeof(caps), "%s", e);
+			bar = strchr(caps, '|');
+			if (!bar) continue;
+			*bar = 0;
+			for (tok = strtok_r(caps, " ", &save); tok; tok = strtok_r(0, " ", &save))
+				if (strcmp(tok, "-")) cx += keycap(c, cx, cy, tok) + U(5);
+				else { mya_text(c, MYA_LIGHT, U(14), cx, cy + U(5), "-", C_GREY, 0); cx += U(12); }
+			mya_text(c, MYA_REGULAR, U(14), cx + U(6), cy + U(6), strchr(e, '|') + 1, C_SOFT, U(330) - U(10));
+		}
+	}
+	mya_text_center(c, MYA_LIGHT, U(13), c->w / 2, c->h - U(48), "Chạm × hoặc bấm phím bất kỳ để chơi tiếp", C_GREY, 0);
+}
+
+/* returns the key the sheet stands for: SDLK_z / SDLK_x (quick save / load), SDLK_0 (menu) or 0 */
+int gba10_guide(void)
+{
+	int sw, sh, ret = -1, dirty = 1;
+	SDL_Event ev;
+	video_get_screen(&sw, &sh);
+	if (sw <= 0 || sh <= 0) return 0;
+	ui_init();
+	K = sw / 720.0f;
+	mya_canvas_alloc(&guide_c, sw, sh);
+	if (!guide_c.px) return 0;
+	SDL_PauseAudio(1);
+	while (ret < 0) {
+		while (SDL_PollEvent(&ev)) {
+			if (ev.type == SDL_QUIT) { ret = 0; break; }
+			if (ev.type == SDL_KEYDOWN) {
+				SDLKey k = ev.key.keysym.sym;
+				if (k == SDLK_z || k == SDLK_x || k == SDLK_0) { ret = k; break; }
+				if (k >= SDLK_1 && k <= SDLK_5) { savestate_slot = (u32)(k - SDLK_1); dirty = 1; continue; }
+				if (k == SDLK_n) { savestate_slot = (savestate_slot + 1) % SLOT_COUNT; dirty = 1; continue; }
+				ret = 0;   /* any other key: back to the game */
+				break;
+			}
+			if (ev.type == SDL_MOUSEBUTTONDOWN) {
+				int i, x = ev.button.x, y = ev.button.y;
+				for (i = nghits - 1; i >= 0; i--) {
+					PanelHit *h = &ghits[i];
+					if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
+					switch (h->kind) {
+					case GH_CLOSE: ret = 0; break;
+					case GH_SLOT: savestate_slot = (u32)h->val; dirty = 1; break;
+					case GH_SAVE: ret = SDLK_z; break;
+					case GH_LOAD: ret = SDLK_x; break;
+					case GH_MENU: ret = SDLK_0; break;
+					case GH_VIEW:
+						view_of[game_sys] = (char)h->val; view_save(); dirty = 1;
+						video_set_view_mode(h->val);
+						break;
+					}
+					break;
+				}
+			}
+		}
+		if (ret >= 0) break;
+		if (dirty) {
+			guide_render();
+			video_begin_frame();
+			video_draw_ui(guide_c.px, guide_c.w, guide_c.h, 1, 1);
+			SDL_GL_SwapBuffers();
+			dirty = 0;
+		} else SDL_Delay(16);
+	}
+	SDL_PauseAudio(0);
+	panel_dirty = 1;
+	return ret;
+}
+
+/* a touch on the screen while a game runs: returns the key it stands for (SDLK_0 = menu,
+   SDLK_z / SDLK_x = quick save / load from the guide), or 0 */
+int gba10_panel_tap(int sx, int sy)
+{
+	int i;
+	for (i = nphits - 1; i >= 0; i--) {
+		PanelHit *h = &phits[i];
+		if (sx < h->x || sy < h->y || sx >= h->x + h->w || sy >= h->y + h->h) continue;
+		if (h->kind == PT_MENU) return SDLK_0;
+		if (h->kind == PT_GUIDE) return gba10_guide();
+	}
+	return 0;
 }
 
 /* ------------------------------------------------------------------ save slots */
@@ -648,17 +961,31 @@ static void bg_default(void)
 
 /* ------------------------------------------------------------------ drawing helpers */
 
+/* 2.4 top bar on every list screen: HOME · PLAY LIST · THƯ VIỆN · GẦN ĐÂY (orange underline on the
+   open one), clock and settings gear on the right; on_image = white text over a picture */
 static void draw_header(MyaCanvas *c, int on_image)
 {
-	int x = U(22);
-	if (logo.rgba) mya_image_draw(c, &logo, x, U(18), U(40), U(40), U(9));
-	x += U(52);
-	x += mya_text(c, MYA_SEMI, U(22), x, U(23), "MYA", on_image ? C_WHITE : C_INK, 0) + U(8);
-	mya_text(c, MYA_LIGHT, U(22), x, U(23), "Games", on_image ? MYA_RGB(0xFF, 0xB4, 0x9A) : C_ORANGE, 0);
+	static const char *names[4] = { "HOME", "PLAY LIST", "THƯ VIỆN", "GẦN ĐÂY" };
+	static const int scr_of[4] = { SCR_HOME, SCR_PLAY, SCR_LIB, SCR_RECENT };
+	int i, x = U(24), active = screen == SCR_BG ? (pick_cover ? SCR_PLAY : SCR_HOME) : screen;
+	uint32_t on_c = on_image ? C_WHITE : C_INK, off_c = on_image ? MYA_RGB(0xC9, 0xC9, 0xD3) : C_GREY;
+	char t[8];
+	time_t now = time(0);
+	struct tm tmv;
+	for (i = 0; i < 4; i++) {
+		int on = scr_of[i] == active, w = mya_text_width(MYA_SEMI, U(15), names[i]);
+		mya_text(c, MYA_SEMI, U(15), x, U(26), names[i], on ? on_c : off_c, 0);
+		if (on) mya_round(c, x, U(54), w, U(4), U(2), C_ORANGE, 255);
+		hit(x - U(12), U(4), w + U(24), U(64), HIT_NAV, scr_of[i]);
+		x += w + U(26);
+	}
+	localtime_r(&now, &tmv);
+	snprintf(t, sizeof(t), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+	mya_text(c, MYA_REGULAR, U(15), c->w - U(78) - mya_text_width(MYA_REGULAR, U(15), t), U(26), t, on_c, 0);
 	/* settings: gear, top right */
-	mya_circle(c, c->w - U(41), U(39), U(19), on_image ? C_INK : C_FIELD, on_image ? 150 : 255);
-	if (on_image ? gear_w.rgba : gear_d.rgba) mya_image_draw(c, on_image ? &gear_w : &gear_d, c->w - U(52), U(28), U(22), U(22), 0);
-	hit(c->w - U(70), U(10), U(60), U(60), HIT_GEAR, 0);
+	mya_circle(c, c->w - U(41), U(37), U(19), on_image ? C_INK : C_FIELD, on_image ? 150 : 255);
+	if (on_image ? gear_w.rgba : gear_d.rgba) mya_image_draw(c, on_image ? &gear_w : &gear_d, c->w - U(52), U(26), U(22), U(22), 0);
+	hit(c->w - U(70), U(4), U(64), U(64), HIT_GEAR, 0);
 }
 
 static void draw_tabs_at(MyaCanvas *c, int x, int y, int cur, int kind, int n, const char **names)
@@ -682,44 +1009,6 @@ static MyaGame *nav_game(void)
 	if (screen == SCR_HOME) return fav_game(fav_sel);
 	if (screen == SCR_PLAY || screen == SCR_LIB || screen == SCR_RECENT) return sel_game();
 	return last_played();
-}
-
-static void draw_play_triangle(MyaCanvas *c, int x, int y, int h, uint32_t rgb)
-{
-	int j;
-	for (j = 0; j < h; j++) {
-		int w = (j < h / 2 ? j : h - 1 - j) * 2 * 9 / 10;
-		if (w > 0) mya_rect(c, x, y + j, w, 1, rgb, 255);
-	}
-}
-
-/* bottom bar (mẫu A): Home · Play list · [Chơi / Chơi tiếp] · Thư viện · Gần đây */
-static void draw_nav(MyaCanvas *c)
-{
-	static const char *names[4] = { "Home", "Play list", "Thư viện", "Gần đây" };
-	static const int scr_of[4] = { SCR_HOME, SCR_PLAY, SCR_LIB, SCR_RECENT };
-	static const int cx_of[4] = { 72, 196, 524, 648 };
-	int i, y = c->h - U(70), active = screen == SCR_BG ? (pick_cover ? SCR_PLAY : SCR_HOME) : screen;
-	MyaGame *g = nav_game();
-	const char *label = g && g->last ? "Chơi tiếp" : "Chơi";
-	mya_rect(c, 0, y, c->w, U(70), C_WHITE, 255);
-	mya_rect(c, 0, y, c->w, 1 > U(1) ? 1 : U(1), C_LINE, 255);
-	for (i = 0; i < 4; i++) {
-		int on = scr_of[i] == active, cx = U(cx_of[i]);
-		mya_text_center(c, on ? MYA_SEMI : MYA_LIGHT, U(13), cx, y + U(26), names[i], on ? C_INK : C_GREY, 0);
-		hit(cx - U(60), y, U(120), U(70), HIT_NAV, scr_of[i]);
-	}
-	/* the one play button: rounded rectangle in the middle */
-	{
-		int bw = U(170), bh = U(50), bx = U(360) - bw / 2, by = y + (U(70) - bh) / 2;
-		int tw = mya_text_width(MYA_SEMI, U(16), label), th = U(14), gx;
-		mya_shadow(c, bx, by, bw, bh, U(14), U(6), 50);
-		mya_round(c, bx, by, bw, bh, U(14), C_ORANGE, 255);
-		gx = bx + (bw - (th * 9 / 10 + U(10) + tw)) / 2;
-		draw_play_triangle(c, gx, by + (bh - th) / 2, th, C_WHITE);
-		mya_text(c, MYA_SEMI, U(16), gx + th * 9 / 10 + U(10), by + (bh - U(16) * 13 / 10) / 2, label, C_WHITE, 0);
-		hit(bx - U(6), y, bw + U(12), U(70), HIT_READ, 0);
-	}
 }
 
 static void draw_card(MyaCanvas *c, MyaGame *g, int x, int y, int w, int h, int r, int big, int shadow)
@@ -814,12 +1103,23 @@ static void render_home(MyaCanvas *c)
 	}
 }
 
+/* ---- 2.4 Play list (approved mockup G:/MYA-Games-Playlist-Mockup-2.png): the selected game's cover,
+   blurred and darkened, fills the screen; big title + stats; a row of square covers (the middle one
+   bigger, a white focus ring); key hints at the bottom. The covers are blended GPU layers that slide;
+   the background and the text are redrawn in software when the selection settles. */
+#define PL_CY     410                  /* centre line of the cover row (layout units) */
+#define PL_BIG    240
+#define PL_SMALL  180
+#define PL_STEP   228                  /* centre to centre */
+#define CARD_SLOTS 8                   /* GPU layers 0..7 = covers */
+#define LAYER_RING 9
+
 /* indices of the cards in view, farthest first (the middle one is drawn last, on top) */
 static void play_order(int *order, int *no)
 {
-	int k, a, b, lo = (int)floorf(anim_pos) - 2, hi = (int)ceilf(anim_pos) + 2;
+	int k, a, b, lo = (int)floorf(anim_pos) - 3, hi = (int)ceilf(anim_pos) + 3;
 	*no = 0;
-	for (k = lo; k <= hi; k++) if (k >= 0 && k < list_n && fabsf(k - anim_pos) < 1.9f && *no < 6) order[(*no)++] = k;
+	for (k = lo; k <= hi; k++) if (k >= 0 && k < list_n && fabsf(k - anim_pos) < 2.8f && *no < 7) order[(*no)++] = k;
 	for (a = 0; a < *no; a++)
 		for (b = a + 1; b < *no; b++)
 			if (fabsf(order[b] - anim_pos) > fabsf(order[a] - anim_pos)) { int t = order[a]; order[a] = order[b]; order[b] = t; }
@@ -833,27 +1133,108 @@ static int play_nearest(void)
 	return k;
 }
 
-/* title + badge + stats under the middle card; dy shifts it (title strip canvas) */
-static void draw_play_title(MyaCanvas *c, MyaGame *g, int dy)
+/* cover position for a card d places from the middle (d may be fractional while sliding) */
+static void play_geom(float d, int *x, int *y, int *s)
 {
-	char a[64], b[64], line[200];
-	int tw = mya_text_width(MYA_SEMI, U(22), g->name), bw = mya_text_width(MYA_SEMI, U(12), mya_systems[g->sys].label) + U(20), x;
-	if (tw > U(560)) tw = U(560);
-	x = U(360) - (tw + U(10) + bw) / 2;
-	mya_text(c, MYA_SEMI, U(22), x, U(500) + dy, g->name, C_INK, U(560));
-	pill(c, x + tw + U(10), U(504) + dy, U(24), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
-	fmt_when(g->last, a, sizeof(a));
-	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  •  %s%s", a, b, g->saved ? "  •  Có bản lưu" : ""); }
-	else snprintf(line, sizeof(line), "%s", a);
-	mya_text_center(c, MYA_LIGHT, U(14), U(360), U(540) + dy, line, C_GREY, U(660));
+	float t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
+	*s = U(PL_BIG - (PL_BIG - PL_SMALL) * t);
+	*x = (int)(U(360) + d * U(PL_STEP) + 0.5f) - *s / 2;
+	*y = U(PL_CY) - *s / 2;
 }
 
-static void render_play(MyaCanvas *c)
+/* blurred, darkened cover of g over the whole canvas (cached for the last game) */
+static MyaCanvas plbg;
+static const MyaGame *plbg_game = 0;
+#define BLUR_N 24
+static void play_bg(MyaCanvas *c, MyaGame *g)
 {
-	int k;
-	draw_tabs(c, U(76));
+	float gr[BLUR_N][BLUR_N][3], tmp[BLUR_N][BLUR_N][3];
+	int i, j, x, y, tw, th, pass;
+	const uint16_t *t;
+	if (plbg_game == g && plbg.w == c->w && plbg.h == c->h && plbg.px) { memcpy(c->px, plbg.px, (size_t)c->w * c->h * 2); return; }
+	t = mya_lib_thumb(g, &tw, &th);
+	for (j = 0; j < BLUR_N; j++)
+		for (i = 0; i < BLUR_N; i++) {
+			if (t) {   /* average a 3x3 sample patch of the (centre-cropped) cover per cell */
+				int side = tw < th ? tw : th, ox = (tw - side) / 2, oy = (th - side) / 2, a, b, n = 0;
+				float r = 0, gg = 0, bb = 0;
+				for (b = 0; b < 3; b++)
+					for (a = 0; a < 3; a++) {
+						int sx = ox + (i * 3 + a) * side / (BLUR_N * 3), sy = oy + (j * 3 + b) * side / (BLUR_N * 3);
+						uint16_t p = t[sy * tw + sx];
+						r += ((p >> 11) & 31) * 255.0f / 31; gg += ((p >> 5) & 63) * 255.0f / 63; bb += (p & 31) * 255.0f / 31; n++;
+					}
+				gr[j][i][0] = r / n; gr[j][i][1] = gg / n; gr[j][i][2] = bb / n;
+			} else {   /* no picture: the system's colours */
+				const MyaSystem *ms = &mya_systems[g->sys];
+				float f = (i + j) / (2.0f * (BLUR_N - 1));
+				gr[j][i][0] = ((ms->c1 >> 16) & 255) * (1 - f) + ((ms->c2 >> 16) & 255) * f;
+				gr[j][i][1] = ((ms->c1 >> 8) & 255) * (1 - f) + ((ms->c2 >> 8) & 255) * f;
+				gr[j][i][2] = (ms->c1 & 255) * (1 - f) + (ms->c2 & 255) * f;
+			}
+		}
+	for (pass = 0; pass < 3; pass++) {   /* soften: 3x3 box blur, three times */
+		for (j = 0; j < BLUR_N; j++)
+			for (i = 0; i < BLUR_N; i++) {
+				int a, b, n = 0, ch;
+				float s[3] = { 0, 0, 0 };
+				for (b = -1; b <= 1; b++)
+					for (a = -1; a <= 1; a++) {
+						int ii = i + a, jj = j + b;
+						if (ii < 0 || jj < 0 || ii >= BLUR_N || jj >= BLUR_N) continue;
+						for (ch = 0; ch < 3; ch++) s[ch] += gr[jj][ii][ch];
+						n++;
+					}
+				for (ch = 0; ch < 3; ch++) tmp[j][i][ch] = s[ch] / n;
+			}
+		memcpy(gr, tmp, sizeof(gr));
+	}
+	mya_canvas_alloc(&plbg, c->w, c->h);
+	if (!plbg.px) return;
+	for (y = 0; y < c->h; y++) {
+		float fy = (float)y * (BLUR_N - 1) / (c->h - 1), wy;
+		int j0 = (int)fy, j1 = j0 + 1 < BLUR_N ? j0 + 1 : j0;
+		/* darker towards the bottom, for the white text and the hints */
+		float yy = (float)y / c->h, shade = yy < 0.45f ? 0.62f - 0.10f * yy / 0.45f : 0.52f - 0.36f * (yy - 0.45f) / 0.55f;
+		uint16_t *row = plbg.px + y * c->w;
+		wy = fy - j0;
+		for (x = 0; x < c->w; x++) {
+			float fx = (float)x * (BLUR_N - 1) / (c->w - 1), wx;
+			int i0 = (int)fx, i1 = i0 + 1 < BLUR_N ? i0 + 1 : i0, ch;
+			int v[3];
+			wx = fx - i0;
+			for (ch = 0; ch < 3; ch++) {
+				float top = gr[j0][i0][ch] * (1 - wx) + gr[j0][i1][ch] * wx;
+				float bot = gr[j1][i0][ch] * (1 - wx) + gr[j1][i1][ch] * wx;
+				v[ch] = (int)((top * (1 - wy) + bot * wy) * shade + 8);   /* + a little navy lift */
+			}
+			v[2] += 10;
+			row[x] = (uint16_t)(((v[0] > 255 ? 255 : v[0]) >> 3) << 11 | ((v[1] > 255 ? 255 : v[1]) >> 2) << 5 | ((v[2] > 255 ? 255 : v[2]) >> 3));
+		}
+	}
+	plbg_game = g;
+	memcpy(c->px, plbg.px, (size_t)c->w * c->h * 2);
+}
+
+/* white key cap + label (hints row); returns the width used */
+static int hint(MyaCanvas *c, int x, int y, const char *key, const char *label)
+{
+	int kw = mya_text_width(MYA_SEMI, U(12), key) + U(16), h = U(26);
+	if (kw < h) kw = h;
+	mya_round(c, x, y, kw, h, h / 2, C_WHITE, 255);
+	mya_text_center(c, MYA_SEMI, U(12), x + kw / 2, y + (h - U(12) * 13 / 10) / 2, key, C_INK, 0);
+	return kw + U(8) + mya_text(c, MYA_SEMI, U(13), x + kw + U(8), y + (h - U(13) * 13 / 10) / 2, label, C_WHITE, 0);
+}
+
+static void render_play(MyaCanvas *c, int in_game)
+{
+	MyaGame *g;
+	char a[64], b[64], line[200];
+	int i, x, y, k, w;
 	if (!list_n) {
-		int y = U(150);
+		draw_header(c, 0);
+		draw_tabs(c, U(84));
+		y = U(160);
 		mya_text(c, MYA_SEMI, U(24), U(40), y, library_empty_title(), C_INK, U(640)); y += U(50);
 		if (!mya_lib_count()) {
 			mya_text(c, MYA_LIGHT, U(15), U(40), y, "Chép game vào misc/roms trong bộ nhớ máy hoặc thẻ nhớ:", C_SOFT, U(640)); y += U(30);
@@ -862,48 +1243,71 @@ static void render_play(MyaCanvas *c)
 		}
 		return;
 	}
-	hit(0, U(140), c->w, U(320), HIT_CARD, 0);   /* tap left / right side = previous / next, swipe = drag */
-	{   /* change the cover of the game in the middle */
-		int w = mya_text_width(MYA_REGULAR, U(13), "Đổi ảnh bìa") + U(40);
-		pill_outline(c, U(360) - w / 2, U(580), U(34), U(20), "Đổi ảnh bìa", U(13), MYA_RGB(0xDA, 0xDA, 0xDF), C_SOFT);
-		hit(U(360) - w / 2 - U(10), U(574), w + U(20), U(46), HIT_COVER, 0);
+	k = play_nearest();
+	g = mya_lib_game(list[k]);
+	play_bg(c, g);
+	draw_header(c, 1);
+
+	/* system filter: white pill on the chosen one */
+	x = U(24); y = U(82);
+	for (i = 0; i < SYS_COUNT + 1; i++) {
+		const char *t = tab_label(i);
+		if (i == filter) w = pill(c, x, y, U(32), U(14), t, MYA_SEMI, U(13), C_WHITE, C_INK, 0);
+		else { w = mya_text_width(MYA_REGULAR, U(13), t) + U(20); mya_text(c, MYA_REGULAR, U(13), x + U(10), y + U(7), t, MYA_RGB(0xC9, 0xC9, 0xD3), 0); }
+		hit(x, y - U(6), w, U(44), HIT_TAB, i);
+		x += w + U(4);
 	}
-	if (sheet_slot < 0) return;                  /* cards + title are GPU layers (play_composite) */
-	/* under the "Gắn game" sheet: drawn in software, still */
-	{
-		int order[6], no = 0, a, b;
+
+	/* title + stats */
+	mya_text(c, MYA_SEMI, U(44), U(24), U(132), g->name, C_WHITE, U(672));
+	w = pill(c, U(26), U(202), U(26), U(10), mya_systems[g->sys].label, MYA_SEMI, U(12), mya_systems[g->sys].badge, C_WHITE, 0);
+	fmt_when(g->last, a, sizeof(a));
+	if (g->secs) { fmt_time(g->secs, b, sizeof(b)); snprintf(line, sizeof(line), "%s  ·  đã chơi %s%s", a, b, g->saved ? "  ·  có bản lưu" : ""); }
+	else snprintf(line, sizeof(line), "%s", a);
+	mya_text(c, MYA_REGULAR, U(15), U(26) + w + U(12), U(204), line, MYA_RGB(0xE4, 0xE4, 0xEC), U(640) - w);
+
+	/* position in the list */
+	snprintf(line, sizeof(line), "%d / %d", k + 1, list_n);
+	mya_text_center(c, MYA_REGULAR, U(13), U(360), U(PL_CY + PL_BIG / 2 + 28), line, MYA_RGB(0xC9, 0xC9, 0xD3), 0);
+
+	/* hints (the cover one is a button too) */
+	x = U(24); y = c->h - U(58);
+	x += hint(c, x, y, "Enter", "CHƠI") + U(22);
+	x += hint(c, x, y, "A D", "CHỌN GAME") + U(22);
+	w = hint(c, x, y, "C", "ĐỔI ẢNH BÌA");
+	hit(x - U(8), y - U(12), w + U(16), U(50), HIT_COVER, 0);
+	x += w + U(22);
+	if (in_game) hint(c, x, y, "K", "VỀ GAME");
+
+	hit(0, U(PL_CY - PL_BIG / 2 - 10), c->w, U(PL_BIG + 20), HIT_CARD, 0);   /* tap middle = play, sides = move, swipe = drag */
+	if (sheet_slot < 0) return;                  /* covers are GPU layers (play_composite) */
+	{   /* under the "Gắn game" sheet: drawn in software, still */
+		int order[7], no = 0, j, cx, cy, s;
 		play_order(order, &no);
-		for (a = 0; a < no; a++) {
-			float d = order[a] - anim_pos, t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
-			int w = U(300 - 48 * t), h = w, cx = U(360 + d * 392);
-			(void)b;
-			draw_card(c, mya_lib_game(list[order[a]]), cx - w / 2, U(150 + 24 * t), w, h, U(22 - 2 * t), t < 0.5f, t < 0.35f);
+		for (j = 0; j < no; j++) {
+			play_geom(order[j] - anim_pos, &cx, &cy, &s);
+			draw_card(c, mya_lib_game(list[order[j]]), cx, cy, s, s, U(18), 1, 0);
 		}
 	}
-	k = play_nearest();
-	draw_play_title(c, mya_lib_game(list[k]), 0);
 }
 
-/* ---- Play list on the GPU: every card is drawn once into its own texture (card + shadow on white),
-   the title strip too; a frame is then only the background texture plus a few scaled quads. */
-#define CARD_PAD   14                  /* layout units of white around a card (room for its shadow) */
-#define CARD_SLOTS 8                   /* GPU layers 0..7 = cards, 8 = title strip */
-#define LAYER_TITLE 8
+/* ---- the covers on the GPU: each is drawn once into its own blended layer */
 static int card_slot_idx[CARD_SLOTS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
-static MyaCanvas card_c, title_c;
-static int title_idx = -1;
+static MyaCanvas card_c, card_m;
+static int ring_ready = 0;
 
 static void card_cache_reset(void)
 {
 	int i;
 	for (i = 0; i < CARD_SLOTS; i++) card_slot_idx[i] = -1;
-	title_idx = -1;
+	ring_ready = 0;
+	plbg_game = 0;
 }
 
-/* layer holding list[idx]'s card, drawing + uploading it if needed (render = 0: only look up) */
+/* layer holding list[idx]'s cover, drawing + uploading it if needed (render = 0: only look up) */
 static int card_layer(int idx, int render)
 {
-	int i, far = 0;
+	int i, far = 0, s = U(PL_BIG);
 	float worst = -1.0f;
 	for (i = 0; i < CARD_SLOTS; i++) if (card_slot_idx[i] == idx) return i;
 	if (!render) return -1;
@@ -911,38 +1315,43 @@ static int card_layer(int idx, int render)
 		float dist = card_slot_idx[i] < 0 ? 1e9f : fabsf(card_slot_idx[i] - anim_pos);
 		if (dist > worst) { worst = dist; far = i; }
 	}
-	mya_canvas_alloc(&card_c, U(300 + 2 * CARD_PAD), U(300 + 2 * CARD_PAD));
-	if (!card_c.px) return -1;
-	mya_clear(&card_c, C_WHITE);
-	draw_card(&card_c, mya_lib_game(list[idx]), U(CARD_PAD), U(CARD_PAD), U(300), U(300), U(22), 1, 1);
-	video_layer_upload(far, card_c.px, card_c.w, card_c.h);
+	mya_canvas_alloc(&card_c, s, s); mya_canvas_alloc(&card_m, s, s);
+	if (!card_c.px || !card_m.px) return -1;
+	mya_clear(&card_c, C_INK); mya_clear(&card_m, 0);
+	draw_card(&card_c, mya_lib_game(list[idx]), 0, 0, s, s, U(20), 1, 0);
+	mya_round(&card_m, 0, 0, s, s, U(20), C_WHITE, 255);
+	upload_rgba(far, &card_c, &card_m);
 	card_slot_idx[far] = idx;
 	return far;
 }
 
+/* white focus ring around the middle cover */
+static void ring_build(void)
+{
+	int pad = U(7), s = U(PL_BIG) + 2 * pad;
+	mya_canvas_alloc(&card_c, s, s); mya_canvas_alloc(&card_m, s, s);
+	if (!card_c.px || !card_m.px) return;
+	mya_clear(&card_c, C_WHITE); mya_clear(&card_m, 0);
+	mya_round(&card_m, 0, 0, s, s, U(26), C_WHITE, 255);
+	mya_round(&card_m, U(5), U(5), s - U(10), s - U(10), U(22), 0, 255);
+	upload_rgba(LAYER_RING, &card_c, &card_m);
+	ring_ready = 1;
+}
+
 static void play_composite(void)
 {
-	int order[6], no = 0, a, k;
+	int order[7], no = 0, a;
 	play_order(order, &no);
 	for (a = 0; a < no; a++) {
-		float d = order[a] - anim_pos, t = fabsf(d) < 1.0f ? fabsf(d) : 1.0f;
-		float s = 1.0f - 0.16f * t;    /* 300 -> 252 */
-		int layer = card_layer(order[a], 1);
-		int w = (int)(U(300 + 2 * CARD_PAD) * s + 0.5f), h = w;
-		int cx = (int)(U(360) + d * U(392) + 0.5f), top = U(150 + 24 * t) - (int)(U(CARD_PAD) * s);
-		if (layer >= 0) video_layer_draw(layer, cx - w / 2, top, w, h);
+		int x, y, s, layer = card_layer(order[a], 1);
+		play_geom(order[a] - anim_pos, &x, &y, &s);
+		if (layer >= 0) video_layer_draw(layer, x, y, s, s);
 	}
-	k = play_nearest();
-	if (title_idx != k) {   /* title + stats of the card in the middle */
-		mya_canvas_alloc(&title_c, scr.w, U(80));
-		if (title_c.px) {
-			mya_clear(&title_c, C_WHITE);
-			draw_play_title(&title_c, mya_lib_game(list[k]), -U(492));
-			video_layer_upload(LAYER_TITLE, title_c.px, title_c.w, title_c.h);
-			title_idx = k;
-		}
+	if (!ring_ready) ring_build();
+	{
+		int pad = U(7), s = U(PL_BIG) + 2 * pad;
+		video_layer_draw(LAYER_RING, U(360) - s / 2, U(PL_CY) - s / 2, s, s);
 	}
-	video_layer_draw(LAYER_TITLE, 0, U(492), title_c.w, title_c.h);
 }
 
 /* idle: draw the next card a swipe could bring in, so it is ready (one per call) */
@@ -963,7 +1372,7 @@ static void render_grid(MyaCanvas *c, int top_y)
 {
 	int i, rows_vis, sel_row = lib_sel / 4;
 	int cell_h = U(220);
-	rows_vis = (c->h - U(70) - top_y) / cell_h + 1;
+	rows_vis = (c->h - U(10) - top_y) / cell_h + 1;
 	if (sel_row < lib_top_row) lib_top_row = sel_row;
 	if (sel_row > lib_top_row + (rows_vis > 1 ? rows_vis - 2 : 0)) lib_top_row = sel_row - (rows_vis > 1 ? rows_vis - 2 : 0);
 	if (lib_top_row < 0) lib_top_row = 0;
@@ -972,7 +1381,7 @@ static void render_grid(MyaCanvas *c, int top_y)
 		int x = U(22 + col * 172), y = top_y + row * cell_h;
 		MyaGame *g = mya_lib_game(list[i]);
 		char sub[64];
-		if (y > c->h - U(70)) break;
+		if (y > c->h - U(10)) break;
 		if (i == lib_sel) mya_round(c, x - U(5), y - U(5), U(168), U(168), U(18), C_ORANGE, 255);
 		draw_card(c, g, x, y, U(158), U(158), U(14), 0, 0);
 		{ int tw_, th_; if (!mya_lib_thumb(g, &tw_, &th_)) mya_text_center(c, MYA_SEMI, U(15), x + U(79), y + U(64), mya_systems[g->sys].label, C_WHITE, U(150)); }   /* label only on plain cards */
@@ -1161,20 +1570,21 @@ static void render(int in_game)
 	MyaCanvas *c = &scr;
 	nhits = 0;
 	mya_clear(c, C_WHITE);
-	if (screen != SCR_HOME) draw_header(c, 0);
+	if (screen != SCR_HOME && screen != SCR_PLAY) draw_header(c, 0);   /* those two draw it on their picture */
 	switch (screen) {
 	case SCR_HOME: render_home(c); break;
-	case SCR_PLAY: render_play(c); break;
+	case SCR_PLAY: render_play(c, in_game); break;
 	case SCR_LIB: render_library(c); break;
 	case SCR_RECENT: render_recent(c); break;
 	case SCR_BG: render_bg(c); break;
 	default: render_settings(c); break;
 	}
-	if (in_game) {
-		const char *t = "K quay lại game";
-		mya_text(c, MYA_LIGHT, U(12), c->w - U(76) - mya_text_width(MYA_LIGHT, U(12), t), U(32), t, screen == SCR_HOME ? C_WHITE : C_GREY, 0);
+	if (in_game && screen != SCR_PLAY) {   /* (Play list shows it among its hints) */
+		const char *t = "K  quay lại game";
+		int w = mya_text_width(MYA_REGULAR, U(13), t) + U(32);
+		mya_round(c, c->w - U(20) - w, c->h - U(56), w, U(36), U(18), C_INK, 220);
+		mya_text(c, MYA_REGULAR, U(13), c->w - U(20) - w + U(16), c->h - U(56) + (U(36) - U(13) * 13 / 10) / 2, t, C_WHITE, 0);
 	}
-	draw_nav(c);
 	if (sheet_slot >= 0) render_sheet(c);
 	if (toast[0] && SDL_GetTicks() < toast_until) {
 		int tw = mya_text_width(MYA_REGULAR, U(14), toast) + U(36);
@@ -1351,6 +1761,7 @@ int gba10_pick_rom(char *out, int in_game)
 				else if (k == SDLK_q) { filter = (filter + SYS_COUNT) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_p) { filter = (filter + 1) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_f && screen == SCR_LIB) searching = 1;
+				else if (k == SDLK_c && screen == SCR_PLAY && list_n) { MyaGame *g = mya_lib_game(list[home_cur]); snprintf(cover_key, sizeof(cover_key), "%s", g->key); pick_cover = 1; set_screen(SCR_BG); }
 				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_PLAY) { if (home_cur > 0) home_cur--; dirty = 0; } else if (grid && lib_sel > 0) lib_sel--; }
 				else if (k == SDLK_d || k == SDLK_RIGHT) { if (screen == SCR_PLAY) { if (home_cur < list_n - 1) home_cur++; dirty = 0; } else if (grid && lib_sel < list_n - 1) lib_sel++; }
 				else if (k == SDLK_w || k == SDLK_UP) { if (grid && lib_sel >= 4) lib_sel -= 4; }
@@ -1366,8 +1777,9 @@ int gba10_pick_rom(char *out, int in_game)
 					int dx = ev.button.x - swipe_x0, target;
 					swipe_on = 0; moving = 1;   /* GPU only: no software redraw while sliding */
 					if (!swipe_moved) {
-						if (swipe_x0 < U(210) && home_cur > 0) home_cur--;
-						else if (swipe_x0 > U(510) && home_cur < list_n - 1) home_cur++;
+						if (swipe_x0 < U(240)) { if (home_cur > 0) home_cur--; }
+						else if (swipe_x0 > U(480)) { if (home_cur < list_n - 1) home_cur++; }
+						else if (anim_pos == (float)home_cur) play_button(out, &result);   /* the middle cover: play */
 					} else {
 						target = (int)floorf(anim_pos + 0.5f);
 						if (target == home_cur && dx < -U(50)) target++;        /* a short flick still turns */
@@ -1382,7 +1794,7 @@ int gba10_pick_rom(char *out, int in_game)
 				int dx = ev.motion.x - swipe_x0;
 				if (abs(dx) > U(14)) swipe_moved = 1;
 				if (swipe_moved) {
-					anim_pos = swipe_p0 - (float)dx / U(392);
+					anim_pos = swipe_p0 - (float)dx / U(PL_STEP);
 					if (anim_pos < -0.35f) anim_pos = -0.35f;
 					if (anim_pos > list_n - 0.65f) anim_pos = list_n - 0.65f;
 					moving = 1;
@@ -1419,6 +1831,7 @@ int gba10_pick_rom(char *out, int in_game)
 						break;
 					case HIT_FAV:
 						if (!fav_game(h->val) || fav_edit) sheet_open(h->val);
+						else if (fav_sel == h->val) play_button(out, &result);   /* second tap plays (no play button any more) */
 						else fav_sel = h->val;
 						break;
 					case HIT_FDEL: fav_key[h->val][0] = 0; home_save(); break;
@@ -1447,6 +1860,11 @@ int gba10_pick_rom(char *out, int in_game)
 		}
 		if (result >= 0) break;
 		if (toast[0] && toast_until && SDL_GetTicks() >= toast_until) { toast[0] = 0; toast_until = 0; dirty = 1; }
+		{   /* the clock in the top bar */
+			static long shown_min = -1;
+			long m = (long)(time(0) / 60);
+			if (m != shown_min) { shown_min = m; dirty = 1; }
+		}
 
 		/* Play list slide: ease the carousel towards the chosen card (time based, so a slow frame
 		   on the Passport still ends on time: ~90% of the way in 140 ms) */

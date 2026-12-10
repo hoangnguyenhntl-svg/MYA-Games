@@ -11,5 +11,10 @@ void gba10_next_slot(void);
 int  gba10_rom_count(void);
 int  gba10_pick_rom(char *out, int in_game);
 int  gba10_panel_tap(int screen_x, int screen_y);   /* returns SDLK_0 / SDLK_z / SDLK_x or 0 */
+/* 2.4 in-game screen: the frame under the game, the guide sheet (pauses; returns a key as above),
+   the running game's picture size (cores: base geometry) */
+void gba10_frame_under(void);
+int  gba10_guide(void);
+void gba10_panel_game_size(int w, int h);
 
 #endif

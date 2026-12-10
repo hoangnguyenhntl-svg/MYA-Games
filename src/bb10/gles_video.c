@@ -136,6 +136,20 @@ typedef	struct ShaderInfo {
 } ShaderInfo;
 
 static ShaderInfo shader;
+/* MYA Games: the UI (panel, lists, layers) always uses the plain shader - the FXAA one forces alpha
+   to 1, and the rounded game cards need their alpha */
+static ShaderInfo ui_shader;
+
+static void shader_lookup(ShaderInfo *s)
+{
+	glUseProgram(s->program);
+	s->a_position   = glGetAttribLocation(s->program, "a_position");
+	s->a_texcoord   = glGetAttribLocation(s->program, "a_texcoord");
+	s->u_texture    = glGetUniformLocation(s->program, "u_sampler");
+	s->u_resolution = glGetUniformLocation(s->program, "u_resolution");
+	glUniform1i(s->u_texture, 0);
+	if (s->u_resolution >= 0) glUniform2f(s->u_resolution, 480.0f, 360.0f);
+}
 
 
 void gles_show_error()
@@ -241,18 +255,11 @@ static void gles2_create()
 	}
 #endif
 	SLOG("gles2: GL_VERSION='%s' renderer='%s' program=%u filter=%d", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER), shader.program, filterType);
+	memset(&ui_shader, 0, sizeof(ShaderInfo));
+	ui_shader.program = CreateProgram(v_shader, fs_basic);
+	if (ui_shader.program) shader_lookup(&ui_shader);
 	if(shader.program)
-	{
-		glUseProgram(shader.program);
-		shader.a_position	= glGetAttribLocation(shader.program,	"a_position");
-		shader.a_texcoord	= glGetAttribLocation(shader.program,	"a_texcoord");
-		shader.u_texture	= glGetUniformLocation(shader.program,	"u_sampler");
-		shader.u_resolution = glGetUniformLocation(shader.program,  "u_resolution");
-
-		// screen texture is TEXTURE0
-		glUniform1i(shader.u_texture, 0);
-		glUniform2f(shader.u_resolution, 480.0f, 360.0f);
-	}
+		shader_lookup(&shader);   /* screen texture is TEXTURE0; the game shader stays current */
 
 	glActiveTexture(GL_TEXTURE0);
 	glGenTextures(1, textures);
@@ -281,38 +288,53 @@ static void video_set_filter(uint32_t filter) {
 
 static void gles2_destroy()
 {
+	if (ui_shader.program) { glDeleteProgram(ui_shader.program); ui_shader.program = 0; }
 	if(!shader.program)
 		return;
 	glDeleteProgram(shader.program); SHOW_ERROR
 }
 
-/* ---- GBA10 layout (Q20 720x720): the game at the largest integer scale (3x = 720x480) at the
-   top, the info panel (gba10_ui.c) in the remaining strip below. GL viewports are bottom-up. */
+
+/* ---- MYA Games 2.4 layout. The game is drawn into a rectangle chosen by the UI (gba10_ui.c):
+   - frame mode: inside the in-game frame (title + clock above, buttons below), aspect kept;
+   - stretch: the whole screen; zoom: the whole screen, aspect kept, the sides cut off.
+   The UI draws its full-screen frame picture first (gba10_frame_under), then the game on top.
+   GL viewports are bottom-up; everything here takes top-left screen pixels. */
 static int scr_w = 0, scr_h = 0;
-static int game_vp[4];
-static int panel_vp[4];
+static int area[4];                 /* game area for the frame mode (x, y, w, h); w = 0: whole screen */
+static int view_mode = 0;           /* 0 frame, 1 stretch, 2 zoom */
+static int last_game[4];            /* where the last game frame went */
 static GLuint uiTexture = 0;
+
+extern void gba10_frame_under(void);   /* gba10_ui.c */
 
 void video_set_screen(int w, int h)
 {
-	int scale, gw, gh;
 	scr_w = w; scr_h = h;
-	scale = w / 240;
-	if (h / 160 < scale) scale = h / 160;
-	if (scale < 1) scale = 1;
-	gw = 240 * scale; gh = 160 * scale;
-	if (h - gh >= 60) {
-		/* room for the panel: game at the top, panel fills the rest */
-		game_vp[0] = (w - gw) / 2; game_vp[1] = h - gh; game_vp[2] = gw; game_vp[3] = gh;
-		panel_vp[0] = 0; panel_vp[1] = 0; panel_vp[2] = w; panel_vp[3] = h - gh;
-	} else {
-		game_vp[0] = (w - gw) / 2; game_vp[1] = (h - gh) / 2; game_vp[2] = gw; game_vp[3] = gh;
-		panel_vp[2] = panel_vp[3] = 0;
-	}
-	SLOG("layout: screen %dx%d, game %dx%d at %d,%d (scale %d), panel %dx%d", w, h, gw, gh, game_vp[0], game_vp[1], scale, panel_vp[2], panel_vp[3]);
+	SLOG("layout: screen %dx%d", w, h);
 }
 
 void video_get_screen(int *w, int *h) { *w = scr_w; *h = scr_h; }
+void video_set_game_area(int x, int y, int w, int h) { area[0] = x; area[1] = y; area[2] = w; area[3] = h; }
+void video_set_view_mode(int m) { view_mode = m; }
+
+/* the game rectangle for a w x h picture (top-left screen px) */
+static void game_rect(int w, int h, int *r)
+{
+	int ax = 0, ay = 0, aw = scr_w, ah = scr_h;
+	float s;
+	if (view_mode == 1) { r[0] = 0; r[1] = 0; r[2] = scr_w; r[3] = scr_h; return; }
+	if (view_mode == 0 && area[2] > 0 && area[3] > 0) { ax = area[0]; ay = area[1]; aw = area[2]; ah = area[3]; }
+	s = (float)aw / w;
+	if (view_mode == 2) { if ((float)ah / h > s) s = (float)ah / h; }   /* cover */
+	else if ((float)ah / h < s) s = (float)ah / h;                         /* fit */
+	r[2] = (int)(w * s + 0.5f); r[3] = (int)(h * s + 0.5f);
+	r[0] = ax + (aw - r[2]) / 2; r[1] = ay + (ah - r[3]) / 2;
+}
+
+void video_game_rect(int w, int h, int *r) { game_rect(w, h, r); }
+
+static void set_view(const int *r) { glViewport(r[0], scr_h - r[1] - r[3], r[2], r[3]); }
 
 void video_begin_frame(void)
 {
@@ -320,21 +342,24 @@ void video_begin_frame(void)
 	glClear(GL_COLOR_BUFFER_BIT);
 }
 
-static void draw_quad(void)
+static void draw_quad_s(ShaderInfo *s)
 {
+	glUseProgram(s->program);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glEnableVertexAttribArray(shader.a_position);
-	glEnableVertexAttribArray(shader.a_texcoord);
-	glVertexAttribPointer(shader.a_position, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), vertices);
-	glVertexAttribPointer(shader.a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), texCoords);
+	glEnableVertexAttribArray(s->a_position);
+	glEnableVertexAttribArray(s->a_texcoord);
+	glVertexAttribPointer(s->a_position, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), vertices);
+	glVertexAttribPointer(s->a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), texCoords);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
+static void draw_quad(void) { draw_quad_s(&shader); }
+static ShaderInfo *ui_prog(void) { return ui_shader.program ? &ui_shader : &shader; }
 
-/* RGB565 UI buffer: fullscreen=1 -> whole screen (picker), else the panel strip */
+/* RGB565 UI picture over the whole screen (lists, the in-game frame) */
 void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscreen)
 {
+	(void)fullscreen;
 	if (!shader.program) return;
-	if (!fullscreen && (panel_vp[2] == 0 || panel_vp[3] == 0)) return;
 	if (!uiTexture) {
 		glGenTextures(1, &uiTexture);
 		glBindTexture(GL_TEXTURE_2D, uiTexture);
@@ -347,16 +372,17 @@ void video_draw_ui(const uint16_t *pixels, int w, int h, int upload, int fullscr
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, uiTexture);
 	{
-		/* the panel and the picker share the texture: re-upload whenever the size changes */
+		/* the frame and the lists share the texture: re-upload whenever the picture changes */
 		static int last_w = 0, last_h = 0;
-		if (upload || w != last_w || h != last_h) {
+		static const uint16_t *last_px = 0;
+		if (upload || w != last_w || h != last_h || pixels != last_px) {
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
-			last_w = w; last_h = h;
+			last_w = w; last_h = h; last_px = pixels;
 		}
 	}
-	if (fullscreen) glViewport(0, 0, scr_w, scr_h);
-	else glViewport(panel_vp[0], panel_vp[1], panel_vp[2], panel_vp[3]);
-	draw_quad();
+	glViewport(0, 0, scr_w, scr_h);
+	draw_quad_s(ui_prog());
 }
 
 #ifdef GBA_USE_RGBA8888
@@ -369,25 +395,17 @@ static void gles2_Draw( uint16_t *pixels)
 		return;
 
 	video_begin_frame();
-	if (scr_w > 0) glViewport(game_vp[0], game_vp[1], game_vp[2], game_vp[3]);
+	gba10_frame_under();
+	game_rect(240, 160, last_game);
+	set_view(last_game);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, textures[0]);
-#if 0 //def GBA_USE_RGBA8888
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_BGRA, frame_width, frame_height, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-#else
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, frame_width, frame_height, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
-#endif
-
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glEnableVertexAttribArray(shader.a_position);
-	glEnableVertexAttribArray(shader.a_texcoord);
-	glVertexAttribPointer(shader.a_position, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), vertices);
-	glVertexAttribPointer(shader.a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), texCoords);
-
-	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	draw_quad();
 	{
 		static int logged = 0;
-		if (logged < 3) { GLenum e = glGetError(); GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp); SLOG("gles2: frame %d %ux%u glError=0x%x viewport=%d,%d %dx%d", logged, frame_width, frame_height, e, vp[0], vp[1], vp[2], vp[3]); logged++; }
+		if (logged < 3) { GLenum e = glGetError(); SLOG("gles2: frame %d %ux%u glError=0x%x game %d,%d %dx%d", logged, frame_width, frame_height, e, last_game[0], last_game[1], last_game[2], last_game[3]); logged++; }
 	}
 }
 
@@ -424,16 +442,15 @@ void video_draw(uint16_t *pixels)
 
 }
 
+/* kept for older callers: there is no separate panel strip any more */
+void video_panel_size(int *w, int *h) { *w = scr_w; *h = scr_h; }
 
-/* ---- MYA Games: libretro core frames. Same game area as the GBA (top of the screen, above the
-   panel); the frame is integer-scaled (NES/SNES 2x, GBC 3x on the Q20) and centred in it. */
-void video_panel_size(int *w, int *h) { *w = panel_vp[2]; *h = panel_vp[3]; }
-
+/* libretro core frame (RGB565, pitch in pixels) into the game rectangle; the caller has drawn
+   the frame under it (video_begin_frame + gba10_frame_under) */
 void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px)
 {
 	static uint16_t *packed = 0;
 	static int packed_n = 0;
-	int area_w, area_h, area_y, scale, gw, gh;
 	const uint16_t *src = pixels;
 	if (!shader.program || !pixels || w <= 0 || h <= 0) return;
 	if (pitch_px != w) {   /* GLES2 has no UNPACK_ROW_LENGTH: repack rows */
@@ -442,28 +459,24 @@ void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px)
 		for (j = 0; j < h; j++) memcpy(packed + j * w, pixels + j * pitch_px, (size_t)w * 2);
 		src = packed;
 	}
-	area_w = scr_w;
-	area_h = scr_h - panel_vp[3];
-	area_y = panel_vp[3];                      /* GL y is bottom-up: the game area sits above the panel */
-	scale = area_w / w;
-	if (area_h / h < scale) scale = area_h / h;
-	if (scale < 1) scale = 1;
-	gw = w * scale; gh = h * scale;
-	glViewport((area_w - gw) / 2, area_y + (area_h - gh) / 2, gw, gh);
+	game_rect(w, h, last_game);
+	set_view(last_game);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, textures[0]);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, src);
 	draw_quad();
 }
 
 /* ---- MYA Games: GPU layers. A picture is drawn once in software, uploaded here, then moved and
-   scaled by the GPU every frame (the Play list carousel slides at the display rate this way). */
-#define MAX_LAYERS 12
+   scaled by the GPU every frame (the Play list cards slide at the display rate this way).
+   RGBA layers are blended (rounded game cards over the blurred background). */
+#define MAX_LAYERS 14
 static GLuint layer_tex[MAX_LAYERS];
+static char   layer_alpha[MAX_LAYERS];
 
-void video_layer_upload(int id, const uint16_t *pixels, int w, int h)
+static void layer_bind(int id)
 {
-	if (!shader.program || id < 0 || id >= MAX_LAYERS || !pixels || w <= 0 || h <= 0) return;
 	glActiveTexture(GL_TEXTURE0);
 	if (!layer_tex[id]) {
 		glGenTextures(1, &layer_tex[id]);
@@ -473,8 +486,24 @@ void video_layer_upload(int id, const uint16_t *pixels, int w, int h)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	} else glBindTexture(GL_TEXTURE_2D, layer_tex[id]);
+}
+
+void video_layer_upload(int id, const uint16_t *pixels, int w, int h)
+{
+	if (!shader.program || id < 0 || id >= MAX_LAYERS || !pixels || w <= 0 || h <= 0) return;
+	layer_bind(id);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
+	layer_alpha[id] = 0;
+}
+
+void video_layer_upload_rgba(int id, const uint8_t *rgba, int w, int h)
+{
+	if (!shader.program || id < 0 || id >= MAX_LAYERS || !rgba || w <= 0 || h <= 0) return;
+	layer_bind(id);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	layer_alpha[id] = 1;
 }
 
 /* x, y, w, h in screen pixels, top-left origin */
@@ -484,5 +513,7 @@ void video_layer_draw(int id, int x, int y, int w, int h)
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, layer_tex[id]);
 	glViewport(x, scr_h - y - h, w, h);
-	draw_quad();
+	if (layer_alpha[id]) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
+	draw_quad_s(ui_prog());
+	if (layer_alpha[id]) glDisable(GL_BLEND);
 }

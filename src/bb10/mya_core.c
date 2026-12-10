@@ -480,9 +480,17 @@ int mya_core_run(MyaGame *g)
 			if (e.type == SDL_QUIT) { quit = 2; break; }
 			if (e.type == SDL_MOUSEBUTTONDOWN) {   /* panel buttons: menu, quick save / load, slots */
 				int tap = gba10_panel_tap(e.button.x, e.button.y);
+				joy = 0; next_tick = SDL_GetTicks();     /* the guide may have paused the game */
 				if (!tap) continue;
 				e.type = SDL_KEYDOWN;
 				e.key.keysym.sym = (SDLKey)tap;
+			}
+			if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_h) {   /* the guide sheet (pauses) */
+				int r = gba10_guide();
+				joy = 0;                                 /* keys held before the pause are let go */
+				next_tick = SDL_GetTicks();
+				if (!r) continue;
+				e.key.keysym.sym = (SDLKey)r;
 			}
 			if (e.type == SDL_KEYDOWN) {
 				SDLKey k = e.key.keysym.sym;
@@ -503,6 +511,8 @@ int mya_core_run(MyaGame *g)
 		cur->run();
 
 		video_begin_frame();
+		if (frame565) gba10_panel_game_size(fw, fh);
+		gba10_frame_under();                         /* the in-game frame, under the picture */
 		if (frame565) video_draw_core(frame565, fw, fh, fpitch);
 		gba10_panel_draw();
 		SDL_GL_SwapBuffers();

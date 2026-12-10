@@ -41,4 +41,10 @@ void video_draw_core(const uint16_t *pixels, int w, int h, int pitch_px);
 void video_panel_size(int *w, int *h);
 /* GPU layers: upload an RGB565 picture once, then draw it scaled anywhere (screen px, top-left) */
 void video_layer_upload(int id, const uint16_t *pixels, int w, int h);
+void video_layer_upload_rgba(int id, const uint8_t *rgba, int w, int h);   /* blended layer */
 void video_layer_draw(int id, int x, int y, int w, int h);
+/* 2.4: where the game goes - the frame's game area (frame mode), or the whole screen
+   (mode 1 stretch, mode 2 zoom / crop); video_game_rect gives the rectangle for a w x h picture */
+void video_set_game_area(int x, int y, int w, int h);
+void video_set_view_mode(int m);
+void video_game_rect(int w, int h, int *r);
