@@ -234,6 +234,24 @@ EDITS = [
      "#ifdef __QNX__\n#undef CVM_FASTLOCK_TYPE\n"
      "#define CVM_FASTLOCK_TYPE CVM_FASTLOCK_NONE\n#endif\n"
      "#ifndef CVM_FASTLOCK_TYPE\n"),
+    # Device run 0.1.5: new threads died before Thread.startup() (silent
+    # StackOverflowError). The stack top of a new thread came from an
+    # unclamped RLIMIT_STACK, which is huge on QNX, so it wrapped above sp.
+    # Give QNX threads an explicit 512 KB stack and use that size instead.
+    ("src/portlibs/posix/posix_threads_md.c",
+     "    if (stackSize != 0) {\n",
+     "#ifdef __QNX__\n    if (stackSize == 0) {\n\tstackSize = 512 * 1024;\n    }\n#endif\n"
+     "    if (stackSize != 0) {\n"),
+    ("src/linux/javavm/runtime/threads_md.c",
+     "        size = (CVMglobals.config.nativeStackSize != 0) ?\n"
+     "\t       CVMglobals.config.nativeStackSize : rlim.rlim_cur;\n",
+     "#ifdef __QNX__\n"
+     "        size = (CVMglobals.config.nativeStackSize != 0) ?\n"
+     "\t       CVMglobals.config.nativeStackSize : 512 * 1024;\n"
+     "#else\n"
+     "        size = (CVMglobals.config.nativeStackSize != 0) ?\n"
+     "\t       CVMglobals.config.nativeStackSize : rlim.rlim_cur;\n"
+     "#endif\n"),
 ] + [
     ("src/arm/javavm/runtime/invokeNative_arm.S",
      "WORD(%s)" % lbl, "b\t%s" % lbl, "all")
