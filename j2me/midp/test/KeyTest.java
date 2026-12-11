@@ -50,7 +50,10 @@ public class KeyTest extends MIDlet {
             }
         }
 
+        long paintMs; int paintN;
+
         protected void paint(Graphics g) {
+            long p0 = System.currentTimeMillis();
             int w = getWidth(), h = getHeight();
             int[] cols = { 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x202020 };
             g.setColor(0x101820);
@@ -80,6 +83,8 @@ public class KeyTest extends MIDlet {
             }
             frames++;
             long now = System.currentTimeMillis();
+            paintMs += now - p0;
+            if (++paintN == 100) { System.out.println("[keytest] 100 paints: " + paintMs + " ms in paint(), fps " + fps); paintN = 0; paintMs = 0; }
             if (now - fpsT >= 1000) {
                 fps = frames;
                 frames = 0;

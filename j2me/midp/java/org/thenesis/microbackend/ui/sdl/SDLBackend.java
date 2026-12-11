@@ -69,6 +69,8 @@ public class SDLBackend implements UIBackend {
     private final Object openLock = new Object();
     private boolean opened;
     private Throwable openError;
+    private int statFrames;
+    private long statCopy, statBlit, statPost, statSince = System.currentTimeMillis();
 
     private BackendEventListener listener = new NullBackendEventListener();
 
@@ -103,12 +105,23 @@ public class SDLBackend implements UIBackend {
         if (rootARGBSurface == null || screenSurface == null)
             return;
 
+        long t0 = System.currentTimeMillis();
         // Draw rgb field on the surface
         rootARGBSurface.setPixelData32(argbPixels);
+        long t1 = System.currentTimeMillis();
 
         try {
             rootARGBSurface.blitSurface(screenSurface);
+            long t2 = System.currentTimeMillis();
             screenSurface.updateRect(x, y, widht, heigth);
+            long t3 = System.currentTimeMillis();
+            // where a frame goes: copy from Java, blit, post to the screen (printed every 100 frames)
+            statCopy += t1 - t0; statBlit += t2 - t1; statPost += t3 - t2;
+            if (++statFrames == 100) {
+                long now = System.currentTimeMillis();
+                System.out.println("[mya] 100 frames in " + (now - statSince) + " ms: copy " + statCopy + " blit " + statBlit + " post " + statPost + " ms");
+                statFrames = 0; statCopy = statBlit = statPost = 0; statSince = now;
+            }
         } catch (SDLException e) {
             e.printStackTrace();
         }
@@ -175,7 +188,7 @@ public class SDLBackend implements UIBackend {
             SDLVideo.showCursor(SDLVideo.SDL_DISABLE);
             screenSurface = SDLVideo.setVideoMode(canvasWidth, canvasHeight, bitsPerPixel, flags);
             rootARGBSurface = SDLVideo.createRGBSurface(SDLVideo.SDL_SWSURFACE, canvasWidth, canvasHeight, 32, 0x00ff0000L, 0x0000ff00L,
-                0x000000ffL, 0xff000000L);
+                0x000000ffL, 0L);   // no alpha mask: a plain copy, not a per-pixel blend (0.2.1: 18 fps)
             SDLEvent.enableUNICODE(1);
         }
 
