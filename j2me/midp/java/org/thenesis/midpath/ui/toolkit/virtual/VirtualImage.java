@@ -66,11 +66,25 @@ public class VirtualImage extends Image {
 
 	public VirtualImage(InputStream is) throws IOException {
 
+		// MYA Games: MIDP says a missing or broken image is an IOException. MIDPath passed a
+		// null stream on (resource not found) and died with a NullPointerException, which games
+		// do not catch: a game that probes for optional pictures never got past its start.
+		if (is == null)
+			throw new IOException("image not found");
+
 		// Read PNG image from file
 		PngImage png = new PngImage(is);
 
-		final int pngWidth = png.getWidth();
-		int pngHeight = png.getHeight();
+		final int pngWidth;
+		int pngHeight;
+		try {
+			pngWidth = png.getWidth();
+			pngHeight = png.getHeight();
+		} catch (RuntimeException e) {
+			throw new IOException("image not readable: " + e);
+		}
+		if (pngWidth <= 0 || pngHeight <= 0)
+			throw new IOException("image not readable");
 		surface = createSurface(pngWidth, pngHeight);
 		png.setBuffer(surface.data);
 

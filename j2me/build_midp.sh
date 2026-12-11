@@ -150,12 +150,17 @@ perl -0pi -e '
         or die "player reuse not found\n";' "$MSRC"
 grep -q "MyaPlayer" "$DSRC" || { echo "ERROR: DefaultConfiguration patch did not apply"; exit 1; }
 
+# Pictures loaded in a game's static initialiser (see midp/patch/uitoolkit.pl)
+USRC="$OBJ/patchsrc/javax/microedition/lcdui/UIToolkit.java"
+mkdir -p "$(dirname "$USRC")"
+perl "$J2ME/midp/patch/uitoolkit.pl" < "$CORE/javax/microedition/lcdui/UIToolkit.java" > "$USRC"
+
 VT="$J2ME/midp/java/org/thenesis/midpath/ui/toolkit/virtual"
 # (the JDK runtime goes LAST: Manager uses java.util.List, which CVM has but cldc1.1.jar lacks)
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP;$(win "$JDK/jre/lib/rt.jar")" -sourcepath "" -d "$(win "$OBJ/classes")" \
     "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" \
     "$(win "$VT/RawFontPeer.java")" "$(win "$VT/MyaBlit.java")" "$(win "$VT/VirtualImage.java")" "$(win "$VSRC")" \
-    "$(win "$J2ME/midp/java/mya/Host.java")" "$(win "$J2ME/midp/java/org/thenesis/midpath/mmedia/MyaPlayer.java")" "$(win "$DSRC")" "$(win "$MSRC")" \
+    "$(win "$USRC")" "$(win "$J2ME/midp/java/mya/Host.java")" "$(win "$J2ME/midp/java/org/thenesis/midpath/mmedia/MyaPlayer.java")" "$(win "$DSRC")" "$(win "$MSRC")" \
     "$(win "$GSRC")" "$(win "$ISRC")" $KSRC
 
 # Vietnamese font: rasterise Be Vietnam Pro on the host into /mya/font.bin (see FontGen.java)
