@@ -221,6 +221,14 @@ EDITS = [
     ("src/arm/javavm/runtime/invokeNative_arm.S",
      "ldr\tpc,[SWITCHBASE, RETTYPE, lsl #2]",
      "add\tpc, SWITCHBASE, RETTYPE, lsl #2"),
+    # Device run 0.1.3 hung in Thread.join(): CVMmutexSetOwner copies a
+    # locked glibc pthread_mutex_t, which is not valid for QNX kernel mutexes.
+    # Without fast locks CVM never needs to set a mutex owner.
+    ("src/linux/javavm/include/sync_md.h",
+     "#ifndef CVM_FASTLOCK_TYPE\n",
+     "#ifdef __QNX__\n#undef CVM_FASTLOCK_TYPE\n"
+     "#define CVM_FASTLOCK_TYPE CVM_FASTLOCK_NONE\n#endif\n"
+     "#ifndef CVM_FASTLOCK_TYPE\n"),
 ] + [
     ("src/arm/javavm/runtime/invokeNative_arm.S",
      "WORD(%s)" % lbl, "b\t%s" % lbl, "all")
