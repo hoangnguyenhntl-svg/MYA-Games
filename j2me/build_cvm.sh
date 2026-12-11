@@ -38,6 +38,18 @@ cd "$CDC/build/linux-arm-bb10"
 make -k UNAME_OS=CYGWIN_NT JDK_HOME="$JDK" TARGET_CC="$CC" TARGET_AR="$AR" TARGET_RANLIB="$RANLIB" \
      CVM_TARGET_TOOLS_PREFIX="$NDKBIN/ntoarmv7-"
 ls -la bin lib
+# BB10's loader cannot apply relocations inside read-only code: fail here
+# instead of crashing on the device.
+READELF="$NDKBIN/ntoarmv7-readelf"
+if [ -x "$READELF" ] || [ -x "$READELF.exe" ]; then
+    if "$READELF" -d bin/cvm | grep -q TEXTREL; then
+        echo "ERROR: bin/cvm has text relocations (DT_TEXTREL)"
+        exit 1
+    fi
+    echo "cvm: no text relocations"
+else
+    echo "WARNING: $READELF not found, TEXTREL check skipped"
+fi
 
 echo "== Hello + launcher =="
 rm -rf "$STAGE" && mkdir -p "$STAGE/classes"

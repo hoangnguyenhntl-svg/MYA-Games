@@ -212,6 +212,21 @@ EDITS = [
     ("build/share/rules_zoneinfo.mk",
      "-V \"$(TZDATA_VER)\" -d $(ZONEINFO_WORKDIR) $(TZFILES)",
      "-V \"$(TZDATA_VER)\" -d $(call POSIX2HOST,$(ZONEINFO_WORKDIR)) $(call POSIX2HOST,$(TZFILES))"),
+    # BB10's loader refuses text relocations (DT_TEXTREL): the absolute
+    # jump tables in invokeNative_arm.S crashed cvm at load time (SIGSEGV
+    # writing ret_jumps). Use PC-relative branch tables instead.
+    ("src/arm/javavm/runtime/invokeNative_arm.S",
+     "ldr\tpc, [SWITCHBASE, SIGBYTE, lsl #2]",
+     "add\tpc, SWITCHBASE, SIGBYTE, lsl #2", "all"),
+    ("src/arm/javavm/runtime/invokeNative_arm.S",
+     "ldr\tpc,[SWITCHBASE, RETTYPE, lsl #2]",
+     "add\tpc, SWITCHBASE, RETTYPE, lsl #2"),
+] + [
+    ("src/arm/javavm/runtime/invokeNative_arm.S",
+     "WORD(%s)" % lbl, "b\t%s" % lbl, "all")
+    for lbl in ("ret_void", "ret_s32", "ret_s64", "ret_f32", "ret_f64",
+                "ret_obj", "arg_reload", "args_done", "arg_32", "arg_64",
+                "arg_object")
 ]
 
 
