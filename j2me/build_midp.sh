@@ -76,9 +76,18 @@ echo "== mya-patch.jar (SDLBackend for BB10) + keytest.jar =="
 D="$(win "$STAGE/midp/dist")"
 BCP="$D/cldc1.1.jar;$D/midpath.jar;$D/microbackend.jar;$D/sdljava-cldc.jar"
 JFLAGS="-source 1.4 -target 1.4 -nowarn -encoding UTF-8"
-"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/classes")" \
-    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")"
-(cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org)
+# MIDPath's Graphics.fillTriangle is a stub ("not yet implemented"): put our scanline version
+# into a copy of its source and ship the recompiled class in the patch jar
+GSRC="$OBJ/patchsrc/javax/microedition/lcdui/Graphics.java"
+mkdir -p "$(dirname "$GSRC")"
+cp "$MIDPATH/components/core/src/javax/microedition/lcdui/Graphics.java" "$GSRC"
+FT="$J2ME/midp/patch/fillTriangle.java.txt" perl -0pi -e '
+    open(F, "<", $ENV{FT}) or die "fillTriangle.java.txt: $!"; local $/; my $new = <F>; close F;
+    s/[ \t]*public void fillTriangle\(int x1, int y1,.*?not yet implemented"\);\s*\}[ \t\r]*\n/$new/s
+        or die "fillTriangle stub not found in Graphics.java\n";' "$GSRC"
+"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -sourcepath "" -d "$(win "$OBJ/classes")" \
+    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" "$(win "$GSRC")"
+(cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org javax)
 mkdir -p "$OBJ/keytest"
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/keytest")" "$(win "$J2ME/midp/test/KeyTest.java")"
 cat > "$OBJ/keytest.mf" <<'EOF'

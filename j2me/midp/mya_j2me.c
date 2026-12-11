@@ -168,7 +168,20 @@ int main(int argc, char **argv)
     }
     printf("game: %s%s\n", game, builtin ? "  (no .jar in " ROM_DIR " - built-in test)" : "");
 
-    /* optional "<game>.size" next to the jar: "WIDTH HEIGHT" */
+    /* screen size: "..._360x640.jar" style file names carry it (0.2.2: such a game on 240x320
+       drew itself turned sideways) */
+    {
+        const char *base = strrchr(game, '/'), *p;
+        for (p = base ? base + 1 : game; *p; p++) {
+            int a = 0, b = 0, n1 = 0;
+            if (*p < '0' || *p > '9' || (p > game && p[-1] >= '0' && p[-1] <= '9')) continue;
+            if (sscanf(p, "%d%*[xX]%d%n", &a, &b, &n1) == 2 && a >= 96 && a <= 800 && b >= 96 && b <= 800) {
+                w = a; h = b;
+                break;
+            }
+        }
+    }
+    /* optional "<game>.size" next to the jar: "WIDTH HEIGHT" (wins over the name) */
     snprintf(size_path, sizeof size_path, "%s", game);
     if (ends_with(size_path, ".jar")) strcpy(size_path + strlen(size_path) - 4, ".size");
     if ((f = fopen(size_path, "r")) != NULL) {
@@ -194,8 +207,13 @@ int main(int argc, char **argv)
     snprintf(libpath, sizeof libpath, "-Dsun.boot.library.path=%s/%s/lib", cwd, MIDP);
 
     printf("--- cvm output ---\n");
-    execl(CVM, "cvm", "-Xms8m", "-Xmx48m", libpath, bootcp, "-Dmya.keylog=1",
-          "org.thenesis.midpath.main.MIDletLauncherSE", "-jar", game, (char *)NULL);
+    /* misc/j2me/keylog (any file of that name) turns the per-key log lines on */
+    if (access(LOG_DIR "/keylog", F_OK) == 0)
+        execl(CVM, "cvm", "-Xms8m", "-Xmx48m", libpath, bootcp, "-Dmya.keylog=1",
+              "org.thenesis.midpath.main.MIDletLauncherSE", "-jar", game, (char *)NULL);
+    else
+        execl(CVM, "cvm", "-Xms8m", "-Xmx48m", libpath, bootcp,
+              "org.thenesis.midpath.main.MIDletLauncherSE", "-jar", game, (char *)NULL);
     printf("execl(%s) failed: %s\n", CVM, strerror(errno));
     return 127;
 }
