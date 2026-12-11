@@ -93,9 +93,36 @@ mkdir -p "$(dirname "$ISRC")"
 cp "$MIDPATH/components/microbackend/org/thenesis/microbackend/ui/image/png/Chunk_iTXt.java" "$ISRC"
 perl -pi -e 's/new String\((language|translated)\)/($1 == null ? null : new String($1))/' "$ISRC"
 grep -q "language == null" "$ISRC" || { echo "ERROR: Chunk_iTXt patch did not apply"; exit 1; }
+# Keys like a Nokia phone. MIDPath gives the fire / select key the code 10 ('\n'); games written
+# for real phones test keyCode == -5. The value is a compile-time constant, so every class that
+# uses it is recompiled from a patched copy. getGameAction() also learns the number pad
+# (2 4 6 8 = up left right down, 5 = fire), as on every MIDP phone.
+CORE="$MIDPATH/components/core/src"
+KSRC=""
+for f in $(cd "$CORE" && grep -rl "KEYCODE_SELECT" --include=*.java .); do
+    mkdir -p "$OBJ/patchsrc/$(dirname "$f")"
+    cp "$CORE/$f" "$OBJ/patchsrc/$f"
+    KSRC="$KSRC $(win "$OBJ/patchsrc/$f")"
+done
+perl -pi -e "s/KEYCODE_SELECT = '\\\\n';.*/KEYCODE_SELECT = -5; \/\/ MYA Games: Nokia fire key/" \
+    "$OBJ/patchsrc/com/sun/midp/configurator/Constants.java"
+grep -q "KEYCODE_SELECT = -5" "$OBJ/patchsrc/com/sun/midp/configurator/Constants.java" || { echo "ERROR: KEYCODE_SELECT patch did not apply"; exit 1; }
+perl -0pi -e 's/(\t\telse if \(keyCode == Constants\.KEYCODE_UP\)\s*\n\s*return Canvas\.UP;\s*\n)(\s*else\s*\n\s*return -1;)/$1\t\telse if (keyCode == Canvas.KEY_NUM2)\n\t\t\treturn Canvas.UP;\n\t\telse if (keyCode == Canvas.KEY_NUM8)\n\t\t\treturn Canvas.DOWN;\n\t\telse if (keyCode == Canvas.KEY_NUM4)\n\t\t\treturn Canvas.LEFT;\n\t\telse if (keyCode == Canvas.KEY_NUM6)\n\t\t\treturn Canvas.RIGHT;\n\t\telse if (keyCode == Canvas.KEY_NUM5)\n\t\t\treturn Canvas.FIRE;\n$2/' \
+    "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java"
+grep -q "KEY_NUM5" "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java" || { echo "ERROR: number pad patch did not apply"; exit 1; }
+
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -sourcepath "" -d "$(win "$OBJ/classes")" \
-    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" "$(win "$GSRC")" "$(win "$ISRC")"
-(cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org javax)
+    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" \
+    "$(win "$J2ME/midp/java/org/thenesis/midpath/ui/toolkit/virtual/RawFontPeer.java")" \
+    "$(win "$GSRC")" "$(win "$ISRC")" $KSRC
+
+# Vietnamese font: rasterise Be Vietnam Pro on the host into /mya/font.bin (see FontGen.java)
+mkdir -p "$OBJ/fontgen" "$OBJ/classes/mya"
+"$JDK/bin/javac" -nowarn -encoding UTF-8 -d "$(win "$OBJ/fontgen")" "$(win "$J2ME/midp/tools/FontGen.java")"
+"$JDK/bin/java" -Djava.awt.headless=true -cp "$(win "$OBJ/fontgen")" FontGen \
+    "$(win "$REPO/media/fonts/BeVietnamPro-Regular.ttf")" "$(win "$REPO/media/fonts/BeVietnamPro-SemiBold.ttf")" \
+    "$(win "$OBJ/classes/mya/font.bin")"
+(cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org javax com mya)
 mkdir -p "$OBJ/keytest"
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/keytest")" "$(win "$J2ME/midp/test/KeyTest.java")"
 cat > "$OBJ/keytest.mf" <<'EOF'
