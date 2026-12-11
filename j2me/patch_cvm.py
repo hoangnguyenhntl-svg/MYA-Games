@@ -79,6 +79,18 @@ EDITS = [
      "#else\n"
      '\t    int l = readlink("/proc/self/exe", buf, sizeof buf - 1);\n'
      "#endif"),
+    # QNX: no SA_RESTART flag (interrupted calls return EINTR).
+    ("src/linux/javavm/runtime/sync_md.c",
+     "#include <sys/wait.h>\n",
+     "#include <sys/wait.h>\n#ifndef SA_RESTART\n#define SA_RESTART 0\n#endif\n"),
+    # QNX: no glibc <features.h>.
+    ("src/linux/native/java/io/UnixFileSystem_md.c",
+     "#include <features.h>\n",
+     "#ifndef __QNX__\n#include <features.h>\n#endif\n"),
+    # QNX: <wait.h> is <sys/wait.h>.
+    ("src/linux/native/java/lang/UNIXProcess_md.c",
+     "#include <wait.h>\n",
+     "#include <sys/wait.h>\n"),
 ]
 
 
