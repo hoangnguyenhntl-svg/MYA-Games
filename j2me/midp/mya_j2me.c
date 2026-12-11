@@ -77,6 +77,28 @@ static int find_game(char *out, size_t n)
     return 1;
 }
 
+#define RUN_JAR "data/game.jar"
+
+static int copy_file(const char *from, const char *to)
+{
+    char buf[16384];
+    FILE *in = fopen(from, "rb"), *out;
+    size_t got;
+    long total = 0;
+    if (!in) { printf("copy: %s: %s\n", from, strerror(errno)); return -1; }
+    out = fopen(to, "wb");
+    if (!out) { printf("copy: %s: %s\n", to, strerror(errno)); fclose(in); return -1; }
+    while ((got = fread(buf, 1, sizeof buf, in)) > 0) {
+        if (fwrite(buf, 1, got, out) != got) { printf("copy: write %s: %s\n", to, strerror(errno)); fclose(in); fclose(out); return -1; }
+        total += (long)got;
+    }
+    fclose(in);
+    fclose(out);
+    chmod(to, 0666);
+    printf("copied %ld bytes -> %s\n", total, to);
+    return 0;
+}
+
 /* copy the packaged configuration with our values: screen size, storage folder, backends */
 static int write_config(int w, int h)
 {
@@ -158,6 +180,11 @@ int main(int argc, char **argv)
 
     mkdirs(RMS_DIR);
     if (write_config(w, h) != 0) return 1;
+
+    /* MIDPath opens the jar read-write (RandomAccessFile) and app/native is read-only (0.2.0:
+       "Permission denied"): run a private copy from the writable data folder */
+    if (copy_file(game, RUN_JAR) != 0) return 1;
+    snprintf(game, sizeof game, "%s", RUN_JAR);
 
     /* boot class path: our config folder, the jars, the packaged config (l10n, properties), the game */
     n = snprintf(cp, sizeof cp, "%s", CONF_DIR);
