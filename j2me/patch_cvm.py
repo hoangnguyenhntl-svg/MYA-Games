@@ -104,14 +104,20 @@ EDITS = [
     # --- Step 1: leave java.net natives out (Linux/Solaris-only code; J2ME
     # games rarely use sockets). Natives are looked up lazily, so using
     # java.net gives UnsatisfiedLinkError instead of a link failure. ---
-    ("build/share/defs.mk", "\tDatagramPacket.o \\\n", ""),
-    ("build/share/defs.mk", "\tInetAddress.o \\\n", ""),
-    ("build/share/defs.mk", "\tInet4Address.o \\\n\tInet6Address.o \\\n\tnet_util.o \\\n", ""),
+    # Keep the portable share/ InetAddress natives (JCC links them directly);
+    # the QNX build reports no IPv6, so net_util_md.c is not needed.
+    ("src/share/native/java/net/net_util.c",
+     "int IPv6_supported() ;\n",
+     "#ifdef __QNX__\nstatic int IPv6_supported() { return 0; }\n#else\nint IPv6_supported() ;\n#endif\n"),
     ("build/linux/defs_cdc.mk",
      "\tInet4AddressImpl_md.o \\\n\tInet6AddressImpl_md.o \\\n"
      "\tInetAddressImplFactory.o \\\n\tNetworkInterface.o \\\n"
      "\ttimezone_md.o \\\n\tPlainDatagramSocketImpl_md.o \\\n\tnet_util_md.o",
-     "\ttimezone_md.o"),
+     "\tInetAddressImplFactory.o \\\n\ttimezone_md.o"),
+    # QNX: no sigignore().
+    ("src/linux/javavm/runtime/globals_md.c",
+     "    sigignore(SIGFPE);\n",
+     "    signal(SIGFPE, SIG_IGN);\n"),
     ("build/linux/defs_foundation.mk",
      "\tSocketInputStream_md.o \\\n\tSocketOutputStream_md.o \\\n\tPlainSocketImpl_md.o \\\n",
      ""),
