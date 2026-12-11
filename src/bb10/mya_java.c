@@ -16,6 +16,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <sys/neutrino.h>
 #include "../logging.h"
 
 #define SHARED   "/accounts/1000/shared/misc"
@@ -183,25 +185,41 @@ int mya_java_run(MyaGame *g)
 	snprintf(title, sizeof title, "-Dmya.title=%.200s", g->name);
 
 	SLOG("[java] starting %s (%dx%d)", g->path, w, h);
-	/* leave cleanly: battery saves, audio device, window - the Java VM opens its own */
-	update_backup_force();
-	sound_exit();
-	SDL_Quit();
-
+	/* from here on everything is logged to misc/j2me/log.txt, step by step */
 	mkdirs(LOG_DIR);
 	fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
 	if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
 	setvbuf(stdout, NULL, _IONBF, 0);
-	printf("=== MYA Games: Java ===\ntime: %sgame: %s\nscreen: %dx%d\n--- cvm output ---\n", ctime(&now), g->path, w, h);
+	printf("=== MYA Games: Java ===\ntime: %sgame: %s\nscreen: %dx%d\ncwd: %s\n", ctime(&now), g->path, w, h, cwd);
 
-	if (access(LOG_DIR "/keylog", F_OK) == 0)
-		execl(CVM, "cvm", "-Xms8m", "-Xmx48m", libpath, bootcp, title, "-Dmya.host=app/native/gpsp", "-Dmya.keylog=1",
-		      "org.thenesis.midpath.main.MIDletLauncherSE", "-jar", RUN_JAR, (char *)NULL);
-	else
-		execl(CVM, "cvm", "-Xms8m", "-Xmx48m", libpath, bootcp, title, "-Dmya.host=app/native/gpsp",
-		      "org.thenesis.midpath.main.MIDletLauncherSE", "-jar", RUN_JAR, (char *)NULL);
-	/* only reached when the VM could not start; the window is already gone, so start over */
-	printf("execl(%s) failed: %s\n", CVM, strerror(errno));
+	/* leave cleanly: battery saves, audio device, window - the Java VM opens its own */
+	printf("[host] saving / closing sound\n");
+	update_backup_force();
+	sound_exit();
+	printf("[host] closing the window\n");
+	SDL_Quit();
+
+	{
+		const char *argv[16];
+		int a = 0;
+		argv[a++] = "cvm"; argv[a++] = "-Xms8m"; argv[a++] = "-Xmx48m";
+		argv[a++] = libpath; argv[a++] = bootcp; argv[a++] = title;
+		argv[a++] = "-Dmya.host=app/native/gpsp";
+		if (access(LOG_DIR "/keylog", F_OK) == 0) argv[a++] = "-Dmya.keylog=1";
+		argv[a++] = "org.thenesis.midpath.main.MIDletLauncherSE"; argv[a++] = "-jar"; argv[a++] = RUN_JAR;
+		argv[a] = 0;
+		printf("[host] exec %s\n--- cvm output ---\n", CVM);
+		execv(CVM, (char *const *)argv);
+		/* QNX may refuse exec while other threads exist: end them and try again */
+		printf("[host] exec failed: %s (errno %d); ending the other threads and retrying\n", strerror(errno), errno);
+		{
+			int me = pthread_self(), t;
+			for (t = 1; t < 512; t++) if (t != me) ThreadDestroy(t, -1, 0);
+		}
+		execv(CVM, (char *const *)argv);
+		printf("[host] exec failed again: %s (errno %d)\n", strerror(errno), errno);
+	}
+	/* the window is already gone, so start MYA Games over */
 	execl("app/native/gpsp", "gpsp", (char *)NULL);
 	exit(1);
 	return -1;
