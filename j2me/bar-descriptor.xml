@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!-- MYA J2ME Test: step 1 of the J2ME emulator (phoneME CVM on BB10). Separate app id, so it
+     installs next to MYA Games without touching it. Packaged from j2me/ by the j2me-cvm workflow. -->
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+    <id>com.mya.j2metest</id>
+    <name>MYA J2ME Test</name>
+    <versionNumber>0.1.0</versionNumber>
+    <buildId>1</buildId>
+    <description>CVM (phoneME Advanced) smoke test: runs Hello and writes misc/j2me_test.log</description>
+    <author>VAM</author>
+    <category>core.games</category>
+    <icon>
+       <image>icon.png</image>
+    </icon>
+    <permission system="true">run_native</permission>
+    <permission>access_shared</permission>
+
+    <asset path="stage/icon.png">icon.png</asset>
+    <asset path="stage/hello.jar">hello.jar</asset>
+    <asset path="stage/bin/cvm" type="Qnx/Elf">bin/cvm</asset>
+    <asset path="stage/lib">lib</asset>
+    <asset path="stage/j2me_test" entry="true" type="Qnx/Elf">j2me_test</asset>
+
+    <configuration name="Device-Release">
+       <platformArchitecture>armle-v7</platformArchitecture>
+    </configuration>
+
+    <initialWindow>
+        <aspectRatio>landscape</aspectRatio>
+        <autoOrients>false</autoOrients>
+        <systemChrome>none</systemChrome>
+        <transparent>false</transparent>
+    </initialWindow>
+</qnx>

@@ -1,0 +1,107 @@
+name: J2ME step 1 - CVM test BAR
+
+# Builds phoneME Advanced (CVM) from pthalin/bittboy-j2me for BB10 and packages the
+# "MYA J2ME Test" app (runs Hello, writes misc/j2me_test.log). Only runs on the j2me-cvm branch.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ j2me-cvm ]
+
+env:
+  BITTBOY_J2ME_COMMIT: cf5e4ff77be050db63a07877e5407b740ebe51e3
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      BBNDK: C:\bbndk
+    steps:
+      - name: Keep LF line endings, allow long paths
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+        with:
+          path: MYA
+
+      - name: Fetch bittboy-j2me (pinned)
+        shell: bash
+        run: |
+          git init -q bittboy-j2me
+          cd bittboy-j2me
+          git remote add origin https://github.com/pthalin/bittboy-j2me.git
+          git fetch -q --depth 1 origin $BITTBOY_J2ME_COMMIT
+          git checkout -q FETCH_HEAD
+
+      - name: Cache BB10 Native SDK
+        id: sdkcache
+        uses: actions/cache@v4
+        with:
+          path: C:\bbndk
+          key: bbndk-win32-10.3.1.995-v1
+
+      - name: Download BB10 Native SDK from archive.org (bbdevtools)
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $files = [ordered]@{
+            'bbndk.win32.tools.10.3.1.12.zip'      = 'dbaa70183be61f06b418702a9ffbbb8e'
+            'bbndk.win32.libraries.10.3.1.995.zip' = '53d09d60a27b4c13edc464b5bd8f72b7'
+            'bbndk.win32.qconfigmk.10.3.1.995.zip' = '9eb2917691dbbc1bbe1383cf4c885e2b'
+          }
+          New-Item -ItemType Directory -Force C:\sdkdl, $env:BBNDK | Out-Null
+          foreach ($f in $files.Keys) {
+            $out = "C:\sdkdl\$f"
+            curl.exe -L --retry 5 --retry-delay 10 -sS -o $out "https://archive.org/download/bbdevtools/$f"
+            $md5 = (Get-FileHash $out -Algorithm MD5).Hash.ToLower()
+            if ($md5 -ne $files[$f]) { throw "MD5 mismatch for $f ($md5)" }
+            7z x $out "-o$env:BBNDK" -y | Out-Null
+            Remove-Item $out
+          }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: make zip unzip
+
+      - name: Exclude build folders from Defender scanning
+        shell: pwsh
+        continue-on-error: true
+        run: Add-MpPreference -ExclusionPath $env:BBNDK, $env:GITHUB_WORKSPACE
+
+      - name: Build CVM + stage test app
+        shell: msys2 {0}
+        run: |
+          set -o pipefail
+          bash MYA/j2me/build_cvm.sh bittboy-j2me 2>&1 | tee cvm-build.log
+
+      - name: Package unsigned BAR
+        shell: cmd
+        run: |
+          set QNX_TARGET=C:/bbndk/target_10_3_1_995/qnx6
+          set QNX_HOST=C:/bbndk/host_10_3_1_12/win32/x86
+          set PATH=C:\bbndk\host_10_3_1_12\win32\x86\usr\bin;%PATH%
+          cd MYA\j2me
+          call blackberry-nativepackager -package ..\..\MYAJ2METest.bar -configuration Device-Release bar-descriptor.xml
+
+      - name: Upload BAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: MYAJ2METest-bar
+          path: MYAJ2METest.bar
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cvm-build-log
+          path: cvm-build.log

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Patch phoneME Advanced (CDC/CVM, from pthalin/bittboy-j2me) so it builds for BlackBerry 10 (QNX 6.6, armv7).
+
+Usage: python patch_cvm.py <path to phoneme_advanced_mr2/cdc>
+
+Every edit is an exact text replacement. Line endings are normalised to LF first, and the script
+stops with an error if a piece of text is not found, so an upstream change can't slip through.
+"""
+import sys, os
+
+CDC = sys.argv[1]
+
+EDITS = [
+    # --- build system -------------------------------------------------------------------------
+    # MSYS2 / Git-Bash on the Windows runner report MSYS_NT / MINGW64_NT; treat them as Cygwin
+    # (both ship cygpath, which the makefiles use to convert paths for javac/java).
+    ("build/share/defs.mk",
+     "ifeq ($(findstring CYGWIN, $(UNAME_OS)), CYGWIN)",
+     "ifeq ($(findstring MSYS, $(UNAME_OS)), MSYS)\n"
+     "UNAME_OS := CYGWIN_NT\n"
+     "endif\n"
+     "ifeq ($(findstring MINGW, $(UNAME_OS)), MINGW)\n"
+     "UNAME_OS := CYGWIN_NT\n"
+     "endif\n"
+     "ifeq ($(findstring CYGWIN, $(UNAME_OS)), CYGWIN)"),
+    # QNX has pthreads and dlopen in libc: there is no libpthread or libdl.
+    ("build/share/defs.mk",
+     "LINKLIBS     \t+= -lpthread -ldl $(LINK_ARCH_LIBS)",
+     "ifeq ($(TARGET_DEVICE),bb10)\n"
+     "LINKLIBS     \t+= $(LINK_ARCH_LIBS)\n"
+     "else\n"
+     "LINKLIBS     \t+= -lpthread -ldl $(LINK_ARCH_LIBS)\n"
+     "endif"),
+
+    # --- OS layer (src/linux) -----------------------------------------------------------------
+    ("src/linux/javavm/include/path_md.h",
+     "#include <linux/limits.h>",
+     "#ifndef __QNX__\n#include <linux/limits.h>\n#endif"),
+    # java.home is found from the path of the cvm binary. QNX has no /proc/self/exe symlink;
+    # /proc/self/exefile is a plain file holding the path.
+    ("src/linux/javavm/runtime/globals_md.c",
+     '\t    int l = readlink("/proc/self/exe", buf, sizeof buf - 1);',
+     "#ifdef __QNX__\n"
+     "\t    int l = -1;\n"
+     "\t    {\n"
+     '\t\tint fd = open("/proc/self/exefile", O_RDONLY);\n'
+     "\t\tif (fd != -1) {\n"
+     "\t\t    l = read(fd, buf, sizeof buf - 1);\n"
+     "\t\t    close(fd);\n"
+     "\t\t    while (l > 0 && (buf[l-1] == '\\0' || buf[l-1] == '\\n')) l--;\n"
+     "\t\t    if (l <= 0) l = -1;\n"
+     "\t\t}\n"
+     "\t    }\n"
+     "#else\n"
+     '\t    int l = readlink("/proc/self/exe", buf, sizeof buf - 1);\n'
+     "#endif"),
+]
+
+
+def main():
+    failed = 0
+    for rel, old, new in EDITS:
+        path = os.path.join(CDC, rel)
+        with open(path, "rb") as f:
+            s = f.read().decode("latin-1").replace("\r\n", "\n")
+        if old not in s:
+            print("PATCH FAILED: %s: text not found:\n  %s" % (rel, old.splitlines()[0]))
+            failed += 1
+            continue
+        s = s.replace(old, new, 1)
+        with open(path, "wb") as f:
+            f.write(s.encode("latin-1"))
+        print("patched %s" % rel)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
