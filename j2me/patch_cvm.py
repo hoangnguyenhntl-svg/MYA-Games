@@ -114,6 +114,68 @@ EDITS = [
      "\tInetAddressImplFactory.o \\\n\tNetworkInterface.o \\\n"
      "\ttimezone_md.o \\\n\tPlainDatagramSocketImpl_md.o \\\n\tnet_util_md.o",
      "\tInetAddressImplFactory.o \\\n\ttimezone_md.o"),
+    # --- Device run 0.1.0 died with SIGSEGV (ACCERR) before any output. ---
+    # BB10 refuses writable+executable anonymous memory; no JIT, so drop EXEC.
+    ("src/linux/javavm/runtime/memory_md.c",
+     "#define PROT_ALL (PROT_READ|PROT_WRITE|PROT_EXEC)\n",
+     "#ifdef __QNX__\n#define PROT_ALL (PROT_READ|PROT_WRITE)\n#else\n"
+     "#define PROT_ALL (PROT_READ|PROT_WRITE|PROT_EXEC)\n#endif\n"),
+    # Fault reporter: prints pc/lr/stack symbols (via dladdr) to stderr.
+    ("src/linux/javavm/runtime/globals_md.c",
+     "static CVMProperties props;\n",
+     "#ifdef __QNX__\n"
+     "#include <ucontext.h>\n"
+     "static volatile int qnxInFault = 0;\n"
+     "static void qnxDescribe(const char *tag, void *a)\n{\n"
+     "    Dl_info di;\n"
+     "    if (a != NULL && dladdr(a, &di) && di.dli_fname != NULL) {\n"
+     "        fprintf(stderr, \"  %s %p = %s+0x%lx (%s+0x%lx)\\n\", tag, a, di.dli_fname,\n"
+     "            (unsigned long)((char *)a - (char *)di.dli_fbase),\n"
+     "            di.dli_sname ? di.dli_sname : \"?\",\n"
+     "            di.dli_saddr ? (unsigned long)((char *)a - (char *)di.dli_saddr) : 0UL);\n"
+     "    } else {\n"
+     "        fprintf(stderr, \"  %s %p\\n\", tag, a);\n"
+     "    }\n}\n"
+     "static void qnxFault(int sig, siginfo_t *si, void *ctx)\n{\n"
+     "    ucontext_t *uc = (ucontext_t *)ctx;\n"
+     "    unsigned *gpr = (unsigned *)uc->uc_mcontext.cpu.gpr;\n"
+     "    unsigned *sp = (unsigned *)gpr[ARM_REG_SP];\n"
+     "    int i, n = 0;\n"
+     "    if (qnxInFault++) _exit(99);\n"
+     "    fprintf(stderr, \"*** CVM fatal signal %d code %d addr %p\\n\", sig, si->si_code, si->si_addr);\n"
+     "    qnxDescribe(\"pc\", (void *)gpr[ARM_REG_PC]);\n"
+     "    qnxDescribe(\"lr\", (void *)gpr[ARM_REG_LR]);\n"
+     "    fprintf(stderr, \"  sp %p r0 %x r1 %x r2 %x r3 %x\\n\", (void *)sp, gpr[0], gpr[1], gpr[2], gpr[3]);\n"
+     "    for (i = 0; i < 256 && n < 24; i++) {\n"
+     "        Dl_info di;\n"
+     "        if (dladdr((void *)sp[i], &di) && di.dli_sname != NULL) {\n"
+     "            qnxDescribe(\"stk\", (void *)sp[i]);\n"
+     "            n++;\n"
+     "        }\n"
+     "    }\n"
+     "    fflush(stderr);\n"
+     "    _exit(128 + sig);\n}\n"
+     "__attribute__((constructor)) static void qnxInstallFault(void)\n{\n"
+     "    struct sigaction sa;\n"
+     "    memset(&sa, 0, sizeof sa);\n"
+     "    sa.sa_sigaction = qnxFault;\n"
+     "    sa.sa_flags = SA_SIGINFO;\n"
+     "    sigaction(SIGSEGV, &sa, NULL);\n"
+     "    sigaction(SIGBUS, &sa, NULL);\n"
+     "    sigaction(SIGILL, &sa, NULL);\n"
+     "    fprintf(stderr, \"[cvm] fault reporter installed\\n\");\n}\n"
+     "#endif\n\n"
+     "static CVMProperties props;\n"),
+    # Keep the reporter: CVM's own crash() handler only SIGSTOPs.
+    ("src/linux/javavm/runtime/sync_md.c",
+     "\t    {SIGSEGV, crash, 0},\n",
+     "#ifndef __QNX__\n\t    {SIGSEGV, crash, 0},\n#endif\n"),
+    ("src/linux/javavm/runtime/sync_md.c",
+     "\t    {SIGBUS, crash, 0},\n\t    {SIGILL, crash, 0},\n",
+     "#ifndef __QNX__\n\t    {SIGBUS, crash, 0},\n\t    {SIGILL, crash, 0},\n#endif\n"),
+    ("src/linux/javavm/runtime/sync_md.c",
+     "    kill(pid, SIGSTOP);\n",
+     "#ifdef __QNX__\n    _exit(128 + sig);\n#else\n    kill(pid, SIGSTOP);\n#endif\n"),
     # QNX: no sigignore().
     ("src/linux/javavm/runtime/globals_md.c",
      "    sigignore(SIGFPE);\n",

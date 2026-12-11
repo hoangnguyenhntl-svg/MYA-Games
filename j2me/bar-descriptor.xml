@@ -4,7 +4,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.mya.j2metest</id>
     <name>MYA J2ME Test</name>
-    <versionNumber>0.1.0</versionNumber>
+    <versionNumber>0.1.1</versionNumber>
     <buildId>1</buildId>
     <description>CVM (phoneME Advanced) smoke test: runs Hello and writes misc/j2me_test.log</description>
     <author>VAM</author>
