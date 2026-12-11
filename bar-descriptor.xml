@@ -34,7 +34,7 @@
     <!-- A string value of the format <0-999>.<0-999>.<0-999> that represents application version which can be used to check for application upgrade.
          Values can also be 1-part or 2-part. It is not necessary to have a 3-part value.
          An updated version of application must have a versionNumber value higher than the previous version. Required. -->
-    <versionNumber>2.4.1</versionNumber>
+    <versionNumber>2.5.0</versionNumber>
 
     <!-- Fourth digit segment of the package version. First three segments are taken from the
          <versionNumber> element.  Must be an integer from 0 to 2^16-1 -->
@@ -73,6 +73,11 @@
     <asset path="cores/out/pcsx_rearmed_libretro_qnx.so" type="Qnx/Elf">lib/pcsx_rearmed_libretro_qnx.so</asset>
     <asset path="cores/out/fbneo_libretro_qnx.so" type="Qnx/Elf">lib/fbneo_libretro_qnx.so</asset>
     <asset path="media/arcade_names.txt">arcade_names.txt</asset>
+    <!-- Java (J2ME): phoneME CVM + MIDPath, staged by j2me/build_cvm.sh and j2me/build_midp.sh -->
+    <asset path="j2me/stage/bin/cvm" type="Qnx/Elf">bin/cvm</asset>
+    <asset path="j2me/stage/lib">lib</asset>
+    <asset path="j2me/stage/midp">midp</asset>
+    <asset path="j2me/stage/midplib/libsdljava.so" type="Qnx/Elf">midp/lib/libsdljava.so</asset>
     <asset path="media/keyconfig.png">keyconfig.png</asset>
     <asset path="media/loadstate.png">loadstate.png</asset>
     <asset path="media/resize.png">resize.png</asset>

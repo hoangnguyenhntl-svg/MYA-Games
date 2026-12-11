@@ -47,7 +47,8 @@ import sdljava.x.swig.SDLPressedState;
  *    so SDL is initialised and the video mode is set ON the event thread; open() waits for it.
  *  - Phone keypad on the Q20 / Passport keyboard (see convertKey): the digits sit where the
  *    keyboard prints them (W E R = 1 2 3, S D F = 4 5 6, Z X C = 7 8 9, 0 = 0), A = *, Q = #,
- *    I J K L = up left down right, Space / Enter = fire, T / Y = left / right soft key.
+ *    I J K L = up left down right, Space / Enter = fire, T / Y = left / right soft key,
+ *    M = back to the MYA Games menu.
  */
 public class SDLBackend implements UIBackend {
 
@@ -256,6 +257,12 @@ public class SDLBackend implements UIBackend {
         public void processEvent(SDLKeyboardEvent event) {
 
             int keyCode = event.getSym();
+            // M = back to the MYA Games menu (only when MYA Games started the game)
+            if (keyCode == SDLKey.SDLK_m && mya.Host.hasMenu()) {
+                if (event.getState() == SDLPressedState.PRESSED)
+                    mya.Host.leave(true);
+                return;
+            }
             int vk = convertKey(keyCode);
             char ch = convertChar(vk);
 
@@ -273,7 +280,7 @@ public class SDLBackend implements UIBackend {
         public void processEvent(SDLQuitEvent event) {
             System.out.println("[mya] SDL quit");
             listener.windowClosed();
-            System.exit(0);
+            mya.Host.leave(false);
         }
 
     }

@@ -17,6 +17,7 @@
 #include "mya_draw.h"
 #include "mya_lib.h"
 #include "mya_core.h"
+#include "mya_java.h"
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
@@ -167,12 +168,14 @@ static const char *const *guide_keys(int sys, int *n)
 	static const char *const ps1[]  = { "W A S D|Di chuyển", "L K|Tròn · X", "O I|Tam giác · Vuông", "Q P|L1 · R1", "E U|L2 · R2", "Space|Start", "Enter|Select" };
 	static const char *const arc[]  = { "W A S D|Di chuyển", "L K O I|Nút 1 - 4", "Enter|Bỏ xu", "Space|Start" };
 	static const char *const dflt[] = { "W A S D|Di chuyển", "L K|Nút A · B", "Space|Start", "Enter|Select" };
+	static const char *const java[] = { "W E R S D F Z X C|Phím số 1 - 9", "I J K L|Di chuyển", "Space|Chọn", "T Y|Phím mềm trái · phải", "A Q|Phím * · #", "M|Về menu" };
 	switch (sys) {
 	case SYS_GBA:    *n = 5; return gba;
 	case SYS_SNES:   *n = 6; return snes;
 	case SYS_SEGA:   *n = 3; return sega;
 	case SYS_PS1:    *n = 7; return ps1;
 	case SYS_ARCADE: *n = 4; return arc;
+	case SYS_JAVA:   *n = 6; return java;
 	default:         *n = 4; return dflt;
 	}
 }
@@ -1634,6 +1637,11 @@ static void gba_session_end(void)
 static int play(MyaGame *g, char *out)
 {
 	if (!g) return 0;
+	if (g->sys == SYS_JAVA) {   /* becomes the Java VM: returns only when it could not start */
+		mya_java_run(g);
+		say(mya_java_error()[0] ? mya_java_error() : "Không chạy được game Java này");
+		return 0;
+	}
 	if (g->sys == SYS_GBA) {
 		if (!gba10_bios_ok) { say("Thiếu BIOS GBA: chép gba_bios.bin vào misc/roms/gba"); return 0; }
 		snprintf(out, 512, "%s", g->path);
@@ -1723,6 +1731,7 @@ int gba10_pick_rom(char *out, int in_game)
 	K = sw / 720.0f;
 	mya_canvas_alloc(&scr, sw, sh);
 	mya_lib_scan();
+	{ static int java_checked; if (!java_checked) { java_checked = 1; mya_java_returned(); mya_lib_scan(); } }
 	home_load();
 	if (screen == SCR_BG) set_screen(SCR_HOME);
 	sheet_slot = -1;

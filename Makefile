@@ -29,7 +29,7 @@ TCO_OBJ  = $(patsubst vendor/TCO/src/%.cpp,$(OBJ)/tco/%.o,$(TCO_SRC))
 GP_C     = src/main.c src/cpu.c src/memory.c src/video.c src/input.c src/sound.c src/gui.c \
            src/cheats.c src/zip.c src/cpu_threaded.c src/arm/warm.c \
            src/bb10/bb10.c src/bb10/config.c src/bb10/gles_video.c src/bb10/gba10_ui.c \
-           src/bb10/mya_draw.c src/bb10/mya_lib.c src/bb10/mya_core.c
+           src/bb10/mya_draw.c src/bb10/mya_lib.c src/bb10/mya_core.c src/bb10/mya_java.c
 GP_S     = src/arm/arm_stub.S src/arm/video_blend.S
 GP_CPP   = src/bb10/bbDialog.cpp src/bb10/bbHelper.cpp src/bb10/romlisting.cpp
 GP_OBJ   = $(patsubst src/%.c,$(OBJ)/gp/%.o,$(GP_C)) $(patsubst src/%.S,$(OBJ)/gp/%.o,$(GP_S)) \

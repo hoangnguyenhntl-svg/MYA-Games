@@ -272,3 +272,18 @@ Java_org_thenesis_midpath_mmedia_MyaPlayer_nclose(JNIEnv *env, jclass cls, jint 
         release(s);
     pthread_mutex_unlock(&lock);
 }
+
+/* stop and free every player (the process is about to exec or exit) */
+void mya_sound_shutdown(void)
+{
+    int i;
+    pthread_mutex_lock(&lock);
+    for (i = 0; i < MAX_SND; i++)
+        if (snd[i].used)
+            release(&snd[i]);
+    if (conn) {
+        mmr_disconnect(conn);
+        conn = NULL;
+    }
+    pthread_mutex_unlock(&lock);
+}

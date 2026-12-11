@@ -17,6 +17,7 @@ const MyaSystem mya_systems[SYS_COUNT] = {
 	{ "sega", "Sega", "genesis_plus_gx_libretro_qnx.so",  ";md;gen;smd;bin;sms;gg;sg;mdx;68k;", 0x3A3A44, 0x0E0E12, 0x2E2E36 },
 	{ "ps1",  "PS1",  "pcsx_rearmed_libretro_qnx.so",     ";cue;pbp;chd;m3u;ccd;iso;img;bin;",  0x5C6F86, 0x232A36, 0x4A6488 },
 	{ "arcade", "Arcade", "fbneo_libretro_qnx.so",        ";zip;7z;",                          0xF2A33A, 0xA8401C, 0xE07A22 },
+	{ "j2me", "Java", 0,                                   ";jar;",                             0x2AA5A0, 0x0F4C5C, 0x1F8F8A },
 };
 
 #define BASE      "/accounts/1000/shared/misc"
