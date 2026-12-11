@@ -26,6 +26,9 @@ CVM_JIT_USE_FP_HARDWARE	= false
 CVM_JVMTI		= false
 CVM_DEBUG		= false
 
+# The compiler is arm-unknown-nto-qnx8.0.0eabi, not linux: skip the -dumpmachine check.
+CVM_COMPILER_INCOMPATIBLE = false
+
 J2ME_CLASSLIB		= foundation
 
 include ../share/top.mk
