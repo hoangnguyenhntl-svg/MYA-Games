@@ -22,7 +22,7 @@ const MyaSystem mya_systems[SYS_COUNT] = {
 
 #define BASE      "/accounts/1000/shared/misc"
 #define SDBASE    "/accounts/1000/removable/sdcard/misc"
-#define STATS     BASE "/gbaemu/stats.txt"
+#define STATS     BASE "/" MYA_DATA "/stats.txt"
 #define MAX_GAMES 1024
 
 static MyaGame games[MAX_GAMES];
@@ -244,6 +244,7 @@ int mya_lib_scan(void)
 	ngames = 0;
 	mkdir(BASE "/roms", 0777);
 	for (s = 0; s < SYS_COUNT; s++) {
+		if (!MYA_SYS_SHOWN(s)) continue;
 		snprintf(dir, sizeof(dir), "%s/roms/%s", BASE, mya_systems[s].id);
 		mkdir(dir, 0777);
 		scan_dir(dir, s);
@@ -292,9 +293,9 @@ void mya_lib_mark_saved(MyaGame *g) { if (g && !g->saved) { g->saved = 1; stats_
 const char *mya_lib_dir(const char *what, int sys)
 {
 	static char buf[256];
-	snprintf(buf, sizeof(buf), BASE "/gbaemu/%s", what);
+	snprintf(buf, sizeof(buf), BASE "/" MYA_DATA "/%s", what);
 	mkdir(buf, 0777);
-	snprintf(buf, sizeof(buf), BASE "/gbaemu/%s/%s", what, mya_systems[sys].id);
+	snprintf(buf, sizeof(buf), BASE "/" MYA_DATA "/%s/%s", what, mya_systems[sys].id);
 	mkdir(buf, 0777);
 	return buf;
 }

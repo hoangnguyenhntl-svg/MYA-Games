@@ -1,0 +1,124 @@
+﻿<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!--
+
+   Copyright (c) 2011-2013 BlackBerry Limited.
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+-->
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+
+<!-- BlackBerry® 10 application descriptor file.
+
+    Specifies parameters for identifying, installing, and launching native applications on BlackBerry® 10 OS.
+-->
+
+    <!-- A universally unique application identifier. Must be unique across all BlackBerry applications.
+         Using a reverse DNS-style name as the id is recommended. (Eg. com.example.ExampleApplication.) Required. -->
+    <id>com.mya.j2me</id>
+
+    <!-- The name that is displayed in the BlackBerry application installer.
+         May have multiple values for each language. See samples or xsd schema file. Optional. -->
+    <name>MYA Java</name>
+
+    <!-- A string value of the format <0-999>.<0-999>.<0-999> that represents application version which can be used to check for application upgrade.
+         Values can also be 1-part or 2-part. It is not necessary to have a 3-part value.
+         An updated version of application must have a versionNumber value higher than the previous version. Required. -->
+    <versionNumber>0.3.0</versionNumber>
+
+    <!-- Fourth digit segment of the package version. First three segments are taken from the
+         <versionNumber> element.  Must be an integer from 0 to 2^16-1 -->
+    <buildId>2</buildId>
+
+    <!-- Description, displayed in the BlackBerry application installer.
+         May have multiple values for each language. See samples or xsd schema file. Optional. -->
+    <description>MYA Java: J2ME games (MIDP 2.0) for BlackBerry 10, with the MYA Games interface. Games: misc/roms/j2me</description>
+
+    <!--  Name of author which is used for signing. Must match the developer name of your developer certificate. -->
+    <author>VAM</author>
+    <category>core.games</category>
+    <icon>
+       <image>mgs-icon.png</image>
+    </icon>
+    <permission system="true">run_native</permission>
+    <permission>access_shared</permission>
+    <asset path="src/game_config.txt">game_config.txt</asset>
+    <asset path="src/icon.png">icon.png</asset>
+    <asset path="media/cheat.png">cheat.png</asset>
+    <asset path="media/ffwd.png">ffwd.png</asset>
+    <asset path="media/fps.png">fps.png</asset>
+    <asset path="media/gba_splash.png">gba_splash.png</asset>
+    <asset path="media/gba10-icon.png">gba10-icon.png</asset>
+    <!-- MYA Games: icon, header logo, UI font, libretro cores (dlopen'd from app/native/lib) -->
+    <asset path="media/mgs-icon.png">mgs-icon.png</asset>
+    <asset path="media/logo.png">logo.png</asset>
+    <asset path="media/home_bg.jpg">home_bg.jpg</asset>
+    <asset path="media/ic_gear_w.png">ic_gear_w.png</asset>
+    <asset path="media/ic_gear_d.png">ic_gear_d.png</asset>
+    <asset path="media/fonts">fonts</asset>
+    <!-- Java (J2ME): phoneME CVM + MIDPath, staged by j2me/build_cvm.sh and j2me/build_midp.sh -->
+    <asset path="j2me/stage/bin/cvm" type="Qnx/Elf">bin/cvm</asset>
+    <asset path="j2me/stage/lib">lib</asset>
+    <asset path="j2me/stage/midp">midp</asset>
+    <asset path="j2me/stage/midplib/libsdljava.so" type="Qnx/Elf">midp/lib/libsdljava.so</asset>
+    <asset path="media/keyconfig.png">keyconfig.png</asset>
+    <asset path="media/loadstate.png">loadstate.png</asset>
+    <asset path="media/resize.png">resize.png</asset>
+    <asset path="media/savestate.png">savestate.png</asset>
+    <asset path="media/sndtoggle.png">sndtoggle.png</asset>
+    <asset path="src/bb10/gpsp.cfg">gpsp.cfg</asset>
+    <configuration name="Device-Debug">
+       <platformArchitecture>armle-v7</platformArchitecture>
+       <asset path="Device-Debug/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Device-Release">
+       <platformArchitecture>armle-v7</platformArchitecture>
+       <asset path="Device-Java/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Device-Profile">
+       <platformArchitecture>armle-v7</platformArchitecture>
+       <asset path="Device-Profile/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Device-Coverage">
+       <platformArchitecture>armle-v7</platformArchitecture>
+       <asset path="Device-Coverage/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Simulator-Debug">
+       <platformArchitecture>x86</platformArchitecture>
+       <asset path="Simulator-Debug/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Simulator-Profile">
+       <platformArchitecture>x86</platformArchitecture>
+       <asset path="Simulator-Profile/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+    <configuration name="Simulator-Coverage">
+       <platformArchitecture>x86</platformArchitecture>
+       <asset path="Simulator-Coverage/gpsp" entry="true" type="Qnx/Elf">gpsp</asset>
+    </configuration>
+
+    <!--  Unique author ID assigned by signing authority. Required if using debug tokens. -->
+    <!-- -->
+
+    <initialWindow>
+        <aspectRatio>landscape</aspectRatio>
+        <autoOrients>false</autoOrients>
+        <systemChrome>none</systemChrome>
+        <transparent>false</transparent>
+    </initialWindow>
+
+    <!--  The icon for the application. -->
+
+    <!-- Ensure that shared libraries in the package are found at run-time. -->
+    <env var="LD_LIBRARY_PATH" value="app/native/lib"/>
+
+</qnx>

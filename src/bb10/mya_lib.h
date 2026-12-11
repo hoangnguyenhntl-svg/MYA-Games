@@ -25,6 +25,18 @@ typedef struct {
 	int  saved;           /* a save state was made */
 } MyaGame;
 
+/* MYA_JAVA_ONLY: the stand-alone "MYA Java" app - the same interface, Java games only, its own
+   data folder (misc/j2me), no system tabs */
+#ifdef MYA_JAVA_ONLY
+#define MYA_DATA "j2me"
+#define MYA_TABS 1
+#define MYA_SYS_SHOWN(s) ((s) == SYS_JAVA)
+#else
+#define MYA_DATA "gbaemu"
+#define MYA_TABS (SYS_COUNT + 1)
+#define MYA_SYS_SHOWN(s) 1
+#endif
+
 extern const MyaSystem mya_systems[SYS_COUNT];
 
 int      mya_lib_scan(void);                 /* returns the number of games */

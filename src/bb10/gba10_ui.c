@@ -181,7 +181,7 @@ static const char *const *guide_keys(int sys, int *n)
 }
 
 /* display mode per system, misc/gbaemu/view.txt (one digit per system) */
-#define VIEW_CFG "/accounts/1000/shared/misc/gbaemu/view.txt"
+#define VIEW_CFG "/accounts/1000/shared/misc/" MYA_DATA "/view.txt"
 static char view_of[SYS_COUNT];
 static int  view_loaded = 0;
 static void view_load(void)
@@ -690,8 +690,8 @@ static void hit(int x, int y, int w, int h, int kind, int val)
 
 /* ------------------------------------------------------------------ Home: favourites + background */
 
-#define HOME_CFG   "/accounts/1000/shared/misc/gbaemu/home.txt"
-#define HOME_CACHE "/accounts/1000/shared/misc/gbaemu/home_bg.565"
+#define HOME_CFG   "/accounts/1000/shared/misc/" MYA_DATA "/home.txt"
+#define HOME_CACHE "/accounts/1000/shared/misc/" MYA_DATA "/home_bg.565"
 #define FAVS 4
 
 static char fav_key[FAVS][160];        /* MyaGame.key ("gbc/file.gbc"), "" = empty */
@@ -1004,7 +1004,7 @@ static void draw_tabs_at(MyaCanvas *c, int x, int y, int cur, int kind, int n, c
 	}
 }
 
-static void draw_tabs(MyaCanvas *c, int y) { draw_tabs_at(c, U(22), y, filter, HIT_TAB, SYS_COUNT + 1, 0); }
+static void draw_tabs(MyaCanvas *c, int y) { draw_tabs_at(c, U(22), y, filter, HIT_TAB, MYA_TABS, 0); }
 
 /* the game the orange button plays */
 static MyaGame *nav_game(void)
@@ -1274,7 +1274,7 @@ static void render_play(MyaCanvas *c, int in_game)
 
 	/* system filter: white pill on the chosen one */
 	x = U(24); y = U(82);
-	for (i = 0; i < SYS_COUNT + 1; i++) {
+	for (i = 0; i < MYA_TABS; i++) {
 		const char *t = tab_label(i);
 		if (i == filter) w = pill(c, x, y, U(32), U(14), t, MYA_SEMI, U(13), C_WHITE, C_INK, 0);
 		else { w = mya_text_width(MYA_REGULAR, U(13), t) + U(20); mya_text(c, MYA_REGULAR, U(13), x + U(10), y + U(7), t, MYA_RGB(0xC9, 0xC9, 0xD3), 0); }
@@ -1465,24 +1465,41 @@ static void render_settings(MyaCanvas *c)
 	y += U(26);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Chép ROM vào misc/roms/<hệ máy> trong máy hoặc trên thẻ nhớ.", C_GREY, U(676));
 	y += U(28);
-	for (s = 0; s < SYS_COUNT; s++) {   /* two columns: 7 systems */
+	for (s = 0; s < SYS_COUNT; s++) {   /* two columns */
+#ifdef MYA_JAVA_ONLY
+		int cx = U(22), cy = y;
+		if (!MYA_SYS_SHOWN(s)) continue;
+#else
 		int cx = U(s % 2 ? 372 : 22), cy = y + (s / 2) * U(34);
+#endif
 		pill(c, cx, cy, U(26), U(10), mya_systems[s].label, MYA_SEMI, U(12), mya_systems[s].badge, C_WHITE, U(72));
 		snprintf(t, sizeof(t), "roms/%s  ·  %d game", mya_systems[s].id, n[s]);
 		mya_text(c, MYA_REGULAR, U(14), cx + U(82), cy + U(3), t, C_INK, U(260));
 	}
+#ifdef MYA_JAVA_ONLY
+	y += U(34);
+#else
 	y += ((SYS_COUNT + 1) / 2) * U(34);
+#endif
 	y += U(8);
+#ifndef MYA_JAVA_ONLY
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, gba10_bios_ok ? "BIOS GBA: đã có (misc/roms/gba/gba_bios.bin)" : "BIOS GBA: chưa có - chép gba_bios.bin vào misc/roms/gba để chơi GBA", gba10_bios_ok ? C_GREY : C_ORANGE, U(676));
 	y += U(24);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, ps1_bios() ? "BIOS PS1: đã có (misc/roms/ps1)" : "BIOS PS1: chưa có - nhiều game vẫn chạy; chép scph5501.bin vào misc/roms/ps1 để chạy chuẩn hơn", C_GREY, U(676));
+#endif
 	y += U(34);
 	mya_text(c, MYA_SEMI, U(16), U(22), y, "Phím", C_INK, 0);
 	y += U(26);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Menu: 1-5 đổi màn · Q / P đổi tab · A / D chọn · Enter chơi · F tìm · K quay lại", C_SOFT, U(676)); y += U(22);
+#ifdef MYA_JAVA_ONLY
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W E R · S D F · Z X C = phím số 1 - 9 · I J K L di chuyển · Space chọn", C_GREY, U(676)); y += U(20);
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "T / Y = phím mềm trái / phải · A = * · Q = # · M = về menu", C_GREY, U(676)); y += U(30);
+	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Java 0.3 · phoneME CVM, MIDPath, TinySoundFont (GPL) · Giao diện MYA Games", C_GREY, U(676));
+#else
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W A S D · L = A · K = B · O / I = X / Y · Q / P = L / R · E / U = L2 / R2", C_SOFT, U(676)); y += U(22);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Space = Start · Enter = Select · Z lưu · X tải · chạm “Về menu” để thoát", C_SOFT, U(676)); y += U(34);
 	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Games 2.3 · gpSP, Gambatte, FCEUmm, Snes9x 2010, Genesis Plus GX, PCSX ReARMed, FinalBurn Neo", MYA_RGB(0xB0, 0xB0, 0xB6), U(676));
+#endif
 }
 
 static void render_bg(MyaCanvas *c)
@@ -1560,7 +1577,7 @@ static void render_sheet(MyaCanvas *c)
 	i = mya_text_width(MYA_LIGHT, U(14), "Đóng");
 	mya_text(c, MYA_LIGHT, U(14), U(694) - i, top + U(38), "Đóng", C_GREY, 0);
 	hit(U(694) - i - U(30), top + U(20), i + U(50), U(50), HIT_SCLOSE, 0);
-	draw_tabs_at(c, U(26), top + U(78), sheet_filter, HIT_STAB, SYS_COUNT + 1, tabs);
+	draw_tabs_at(c, U(26), top + U(78), sheet_filter, HIT_STAB, MYA_TABS, tabs);
 	vis = sheet_rows_visible();
 	sheet_clamp();
 	y = U(214) + U(20);
@@ -1759,8 +1776,8 @@ int gba10_pick_rom(char *out, int in_game)
 					if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) sheet_slot = -1;
 					else if (k == SDLK_w || k == SDLK_UP) { if (sheet_sel > 0) sheet_sel--; }
 					else if (k == SDLK_s || k == SDLK_DOWN) { if (sheet_sel < sheet_n - 1) sheet_sel++; }
-					else if (k == SDLK_q) { sheet_filter = (sheet_filter + SYS_COUNT) % (SYS_COUNT + 1); sheet_sel = sheet_top = 0; sheet_build(); }
-					else if (k == SDLK_p) { sheet_filter = (sheet_filter + 1) % (SYS_COUNT + 1); sheet_sel = sheet_top = 0; sheet_build(); }
+					else if (k == SDLK_q) { sheet_filter = (sheet_filter + MYA_TABS - 1) % MYA_TABS; sheet_sel = sheet_top = 0; sheet_build(); }
+					else if (k == SDLK_p) { sheet_filter = (sheet_filter + 1) % MYA_TABS; sheet_sel = sheet_top = 0; sheet_build(); }
 					else if (k == SDLK_RETURN || k == SDLK_l || k == SDLK_SPACE || k == SDLK_KP_ENTER) sheet_pin();
 					continue;
 				}
@@ -1788,8 +1805,8 @@ int gba10_pick_rom(char *out, int in_game)
 					}
 					else if (k == SDLK_k || k == SDLK_ESCAPE || k == SDLK_BACKSPACE) pick_back();
 				}
-				else if (k == SDLK_q) { filter = (filter + SYS_COUNT) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
-				else if (k == SDLK_p) { filter = (filter + 1) % (SYS_COUNT + 1); home_cur = lib_sel = lib_top_row = 0; build_list(); }
+				else if (k == SDLK_q) { filter = (filter + MYA_TABS - 1) % MYA_TABS; home_cur = lib_sel = lib_top_row = 0; build_list(); }
+				else if (k == SDLK_p) { filter = (filter + 1) % MYA_TABS; home_cur = lib_sel = lib_top_row = 0; build_list(); }
 				else if (k == SDLK_f && screen == SCR_LIB) searching = 1;
 				else if (k == SDLK_c && screen == SCR_PLAY && list_n) { MyaGame *g = mya_lib_game(list[home_cur]); snprintf(cover_key, sizeof(cover_key), "%s", g->key); pick_cover = 1; set_screen(SCR_BG); }
 				else if (k == SDLK_a || k == SDLK_LEFT) { if (screen == SCR_PLAY) { if (home_cur > 0) home_cur--; dirty = 0; } else if (grid && lib_sel > 0) lib_sel--; }
