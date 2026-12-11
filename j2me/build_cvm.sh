@@ -35,7 +35,7 @@ cp "$J2ME/cdc-bb10/GNUmakefile" "$CDC/build/linux-arm-bb10/"
 
 echo "== build CVM =="
 cd "$CDC/build/linux-arm-bb10"
-make UNAME_OS=CYGWIN_NT JDK_HOME="$JDK" TARGET_CC="$CC" TARGET_AR="$AR" TARGET_RANLIB="$RANLIB" \
+make -k UNAME_OS=CYGWIN_NT JDK_HOME="$JDK" TARGET_CC="$CC" TARGET_AR="$AR" TARGET_RANLIB="$RANLIB" \
      CVM_TARGET_TOOLS_PREFIX="$NDKBIN/ntoarmv7-"
 ls -la bin lib
 

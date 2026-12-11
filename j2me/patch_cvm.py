@@ -96,6 +96,10 @@ EDITS = [
      "#include <langinfo.h>           /* For nl_langinfo */\n",
      "#ifdef __QNX__\n#define CODESET 0\n#define nl_langinfo(x) \"\"\n"
      "#else\n#include <langinfo.h>           /* For nl_langinfo */\n#endif\n"),
+    # QNX: FIONBIO comes from <sys/ioctl.h>, no <sys/filio.h>.
+    ("src/linux/native/java/net/PlainSocketImpl_md.c",
+     "#ifndef __linux__\n#include <sys/filio.h>",
+     "#ifdef __QNX__\n#include <sys/ioctl.h>\n#elif !defined(__linux__)\n#include <sys/filio.h>"),
 ]
 
 
