@@ -18,7 +18,7 @@ import javax.microedition.media.control.VolumeControl;
 public class MyaPlayer extends BasicPlayer {
 
     private static native int nopen(byte[] data, int len, String ext);
-    private static native int nstart(int h);
+    private static native int nstart(int h, int loop);
     private static native void npause(int h);
     private static native void nseek(int h, int ms);
     private static native void nvolume(int h, int level);
@@ -85,7 +85,7 @@ public class MyaPlayer extends BasicPlayer {
     protected boolean doStart() {
         if (handle < 0)
             return false;
-        if (nstart(handle) != 0)
+        if (nstart(handle, loopCount == -1 ? 1 : 0) != 0)   // endless loops repeat inside the mixer, without a gap
             return false;
         nvolume(handle, muted ? 0 : level);
         if (watcher != null)

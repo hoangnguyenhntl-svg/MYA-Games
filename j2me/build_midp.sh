@@ -63,7 +63,7 @@ done
 $QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -o "$(win "$OBJ/wrap/mya_blit.o")" "$(win "$J2ME/midp/native/mya_blit.c")"
 OBJS="$OBJS $(win "$OBJ/wrap/mya_blit.o")"
 # MMAPI sound through the BB10 media renderer (see midp/native/mya_sound.c)
-$QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -o "$(win "$OBJ/wrap/mya_sound.o")" "$(win "$J2ME/midp/native/mya_sound.c")"
+$QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -Wc,-marm -Wc,-mfpu=neon -Wc,-mfloat-abi=softfp -I"$(win "$SDL/include")" -I"$(win "$REPO/vendor/tsf")" -o "$(win "$OBJ/wrap/mya_sound.o")" "$(win "$J2ME/midp/native/mya_sound.c")"
 OBJS="$OBJS $(win "$OBJ/wrap/mya_sound.o")"
 # the way back to MYA Games (see midp/native/mya_host.c)
 $QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -I"$(win "$SDL/include")" -o "$(win "$OBJ/wrap/mya_host.o")" "$(win "$J2ME/midp/native/mya_host.c")"
@@ -80,6 +80,8 @@ echo "== MIDPath jars + configuration =="
 cp "$MIDPATH"/dist/*.jar "$STAGE/midp/dist/"
 rm -f "$STAGE/midp/dist/midpath-demos.jar" "$STAGE/midp/dist/jsr226-svg-awt.jar"
 cp -r "$MIDPATH/configuration" "$STAGE/midp/"
+# General MIDI instrument set for our MIDI synthesiser (TimGM6mb, GPL v2)
+cp "$REPO/media/soundfont/TimGM6mb.sf2" "$STAGE/midp/gm.sf2"
 
 echo "== mya-patch.jar (SDLBackend for BB10) + keytest.jar =="
 D="$(win "$STAGE/midp/dist")"
