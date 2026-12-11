@@ -103,6 +103,17 @@ public class SDLBackend implements UIBackend {
 
     public void updateARGBPixels(int[] argbPixels, int x, int y, int widht, int heigth) {
 
+        if (PIPE) {   // child process of the menu program: it shows the picture
+            mya.Host.present(argbPixels, canvasWidth, canvasHeight);
+            if (++statFrames == 500) {
+                long now = System.currentTimeMillis();
+                System.out.println("[mya] 500 frames in " + (now - statSince) + " ms, draw " + org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(0) + " ms");
+                org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(1); org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(2);
+                statFrames = 0; statSince = now;
+            }
+            return;
+        }
+
         if (rootARGBSurface == null || screenSurface == null)
             return;
 
@@ -142,12 +153,23 @@ public class SDLBackend implements UIBackend {
     }
 
     public void close() {
+        if (PIPE)
+            return;
         if (eventThread != null)
             eventThread.stop();
         SDLMain.quitSubSystem(SDLMain.SDL_INIT_VIDEO);
     }
 
     public void open() throws IOException {
+
+        if (PIPE) {
+            // no SDL window here; our natives still live in libsdljava.so, which only the sdljava
+            // classes used to load
+            com.sun.cldchi.jvm.JVM.loadLibrary("libsdljava.so");
+            System.out.println("[mya] pipe backend " + canvasWidth + "x" + canvasHeight);
+            new Thread(new PipeInput()).start();
+            return;
+        }
 
         System.out.println("[mya] SDLBackend.open " + canvasWidth + "x" + canvasHeight + " " + bitsPerPixel + " bpp");
         eventThread = new SDLEventThread();
@@ -257,12 +279,6 @@ public class SDLBackend implements UIBackend {
         public void processEvent(SDLKeyboardEvent event) {
 
             int keyCode = event.getSym();
-            // M = back to the MYA Games menu (only when MYA Games started the game)
-            if (keyCode == SDLKey.SDLK_m && mya.Host.hasMenu()) {
-                if (event.getState() == SDLPressedState.PRESSED)
-                    mya.Host.leave(true);
-                return;
-            }
             int vk = convertKey(keyCode);
             char ch = convertChar(vk);
 
@@ -280,9 +296,50 @@ public class SDLBackend implements UIBackend {
         public void processEvent(SDLQuitEvent event) {
             System.out.println("[mya] SDL quit");
             listener.windowClosed();
-            mya.Host.leave(false);
+            mya.Host.leave();
         }
 
+    }
+
+    /** True when the menu program runs this VM as its child (see mya.Host). */
+    static final boolean PIPE = mya.Host.pipeMode();
+
+    /*
+     * Input from the menu program: records of four ints on System.in -
+     * type (1 key down, 2 key up, 3 touch down, 4 touch up, 5 touch move, 6 quit), then
+     * the SDL key code, or x and y in game pixels. The pipe closing also ends the game.
+     */
+    private final class PipeInput implements Runnable {
+        public void run() {
+            try {
+                java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(java.io.FileDescriptor.in));   // (CLDC has no System.in; CVM has files)
+                while (true) {
+                    int type = in.readInt(), a = in.readInt(), b = in.readInt();
+                    in.readInt();
+                    if (type == 6)
+                        break;
+                    if (type == 1 || type == 2) {
+                        int vk = convertKey(a);
+                        if (MYA_KEY_LOG)
+                            System.out.println("[mya] key sym " + a + " -> vk " + vk + (type == 1 ? " down" : " up"));
+                        if (vk == KeyConstants.VK_UNDEFINED)
+                            continue;
+                        if (type == 1)
+                            listener.keyPressed(vk, convertChar(vk), 0);
+                        else
+                            listener.keyReleased(vk, convertChar(vk), 0);
+                    } else if (type == 3)
+                        listener.mousePressed(a, b, 0);
+                    else if (type == 4)
+                        listener.mouseReleased(a, b, 0);
+                    else if (type == 5)
+                        listener.mouseMoved(a, b, 0);
+                }
+            } catch (Throwable t) {
+                // end of the pipe: the menu program went away
+            }
+            mya.Host.leave();
+        }
     }
 
     /** -Dmya.keylog=1 prints every key (finding the codes of unusual keys) */

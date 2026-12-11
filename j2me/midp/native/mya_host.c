@@ -1,57 +1,75 @@
 /*
- * MYA Games: leaving a Java game.
+ * MYA Java: the game side of the link to the menu program (src/bb10/mya_java.c).
  *
- * The Java VM is the app process (MYA Games exec'ed it, see src/bb10/mya_java.c). To go back to
- * the menu this process execs MYA Games again; closing the app just exits. Either way the end
- * time is added to data/j2me_session.txt so MYA Games can count the play time.
+ * In "pipe" mode the Java VM is a child process without a window. Its picture goes into a
+ * memory-mapped file shared with the menu program, which shows it inside the in-game frame:
+ *   data/j2me_fb.bin = 64-byte header { 'MYAJ', w, h, seq, ... } + two w*h ARGB buffers.
+ * We draw into the buffer that is not current and publish it by adding 1 to seq.
  * Linked into libsdljava.so; called from mya.Host.
  */
 #include <jni.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
-#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
-#include <sys/neutrino.h>
-#include <SDL.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 
 void mya_sound_shutdown(void);
 
-JNIEXPORT void JNICALL
-Java_mya_Host_nleave(JNIEnv *env, jclass cls, jstring jhost)
+typedef struct {
+    uint32_t magic;
+    uint32_t w, h;
+    volatile uint32_t seq;
+    uint32_t pad[12];
+} JavaFb;
+#define FB_MAGIC 0x4D59414Au
+#define FB_PATH  "data/j2me_fb.bin"
+
+static JavaFb *fb;
+static int fb_tried;
+
+/* 0 = shown, -1 = no shared picture (wrong size, file missing) */
+JNIEXPORT jint JNICALL
+Java_mya_Host_npresent(JNIEnv *env, jclass cls, jintArray jpx, jint w, jint h)
 {
-    static char host[300];
-    const char *h = jhost ? (*env)->GetStringUTFChars(env, jhost, NULL) : NULL;
-    FILE *f = fopen("data/j2me_session.txt", "a");
-    if (f) {
-        fprintf(f, "%ld\n", (long) time(NULL));
-        fclose(f);
+    if (!fb && !fb_tried) {
+        struct stat st;
+        int fd = open(FB_PATH, O_RDWR);
+        fb_tried = 1;
+        if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t) sizeof(JavaFb)) {
+            void *m = mmap(0, (size_t) st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED) {
+                JavaFb *f = (JavaFb *) m;
+                if (f->magic == FB_MAGIC && (uint64_t) sizeof(JavaFb) + (uint64_t) f->w * f->h * 8 <= (uint64_t) st.st_size)
+                    fb = f;
+                else
+                    munmap(m, (size_t) st.st_size);
+            }
+        }
+        if (fd >= 0) close(fd);
+        printf(fb ? "[mya] shared picture %ux%u mapped\n" : "[mya] shared picture %s not usable\n", fb ? fb->w : 0, fb ? fb->h : 0);
+        fflush(stdout);
     }
-    if (h) snprintf(host, sizeof(host), "%s", h);
-    mya_sound_shutdown();          /* or the music would play on after the exec */
-    printf("[mya] leaving the game%s\n", h ? ", back to the menu" : "");
+    if (!fb || !jpx || w != (jint) fb->w || h != (jint) fb->h || (*env)->GetArrayLength(env, jpx) < w * h)
+        return -1;
+    {
+        uint32_t next = fb->seq + 1;
+        uint32_t *dst = (uint32_t *) ((unsigned char *) fb + sizeof(JavaFb)) + (size_t) (next & 1) * w * h;
+        (*env)->GetIntArrayRegion(env, jpx, 0, w * h, (jint *) dst);
+        fb->seq = next;
+    }
+    return 0;
+}
+
+/* ends the game process (the menu program asked, or its pipe closed) */
+JNIEXPORT void JNICALL
+Java_mya_Host_nleave(JNIEnv *env, jclass cls)
+{
+    mya_sound_shutdown();
+    printf("[mya] leaving the game\n");
     fflush(stdout);
-    if (h) {
-        sigset_t none;
-        int me = pthread_self(), t;
-        /* no SDL_Quit(): it hung in the other direction (0.3.0). Close-on-exec on every
-           descriptor makes the system drop our window when the menu program takes over. */
-        for (t = 3; t < 1024; t++) fcntl(t, F_SETFD, FD_CLOEXEC);
-        sigemptyset(&none);        /* the VM blocks signals; the menu must not inherit that */
-        sigprocmask(SIG_SETMASK, &none, NULL);
-        execl(host, "gpsp", (char *) NULL);
-        /* QNX may refuse exec while other threads exist: end them and try again */
-        printf("[mya] exec %s failed: %s (errno %d); ending the other threads and retrying\n", host, strerror(errno), errno);
-        fflush(stdout);
-        for (t = 1; t < 1024; t++)
-            if (t != me) ThreadDestroy(t, -1, 0);
-        execl(host, "gpsp", (char *) NULL);
-        printf("[mya] exec failed again: %s (errno %d)\n", strerror(errno), errno);
-        fflush(stdout);
-    }
     _exit(0);
 }

@@ -3,23 +3,34 @@
  */
 package mya;
 
-/* The link back to MYA Games (j2me/midp/native/mya_host.c, inside libsdljava.so). */
+/*
+ * The link to the menu program (j2me/midp/native/mya_host.c, inside libsdljava.so).
+ * "Pipe" mode (-Dmya.pipe=1): this VM is a child process without a window; the picture goes to a
+ * memory-mapped file the menu program shows, keys and touches arrive on System.in.
+ */
 public final class Host {
 
     private Host() {
     }
 
-    private static native void nleave(String host);
+    private static native int npresent(int[] argb, int w, int h);
 
-    /** True when MYA Games started this game (then key M goes back to its menu). */
-    public static boolean hasMenu() {
-        return System.getProperty("mya.host") != null;
+    private static native void nleave();
+
+    /** True when the menu program started this game as its child process. */
+    public static boolean pipeMode() {
+        return System.getProperty("mya.pipe") != null;
     }
 
-    /** Ends the game. toMenu: start MYA Games again; otherwise the app closes. Does not return. */
-    public static void leave(boolean toMenu) {
+    /** Publishes one finished picture. False when the shared picture is not available. */
+    public static boolean present(int[] argb, int w, int h) {
+        return npresent(argb, w, h) == 0;
+    }
+
+    /** Ends the game process. Does not return. */
+    public static void leave() {
         try {
-            nleave(toMenu ? System.getProperty("mya.host") : null);
+            nleave();
         } catch (Throwable t) {
             System.out.println("[mya] leave: " + t);
         }

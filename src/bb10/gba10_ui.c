@@ -1654,11 +1654,6 @@ static void gba_session_end(void)
 static int play(MyaGame *g, char *out)
 {
 	if (!g) return 0;
-	if (g->sys == SYS_JAVA) {   /* becomes the Java VM: returns only when it could not start */
-		mya_java_run(g);
-		say(mya_java_error()[0] ? mya_java_error() : "Không chạy được game Java này");
-		return 0;
-	}
 	if (g->sys == SYS_GBA) {
 		if (!gba10_bios_ok) { say("Thiếu BIOS GBA: chép gba_bios.bin vào misc/roms/gba"); return 0; }
 		snprintf(out, 512, "%s", g->path);
@@ -1668,6 +1663,9 @@ static int play(MyaGame *g, char *out)
 	{
 		char path[512];
 		snprintf(path, sizeof(path), "%s", g->path);
+		if (g->sys == SYS_JAVA) {   /* the Java VM runs as a child process, see mya_java.c */
+			if (mya_java_run(g) != 0) say(mya_java_error()[0] ? mya_java_error() : "Không chạy được game Java này");
+		} else
 		if (mya_core_run(g) != 0) say(mya_core_error()[0] ? mya_core_error() : "Không chạy được game này");
 		mya_lib_scan();
 		build_list();
