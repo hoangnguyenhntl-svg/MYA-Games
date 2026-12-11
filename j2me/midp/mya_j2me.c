@@ -107,7 +107,7 @@ static int write_config(int w, int h)
         { "javax.microedition.lcdui.screenHeight", 0 },
         { "com.sun.midp.io.backend", "J2SE" },               /* java.io of CVM: no native file library */
         { "com.sun.midp.rms.rootPath", RMS_DIR "/" },
-        { "org.thenesis.midpath.sound.engine", "virtual" },  /* sound comes in step 2b */
+        { "org.thenesis.midpath.sound.engine", "MYA" },      /* MyaPlayer: BB10 media renderer */
         { "org.thenesis.midpath.sound.backend", "NULL" },
         { "org.thenesis.microbackend.ui.backend", "SDL" },
         { "org.thenesis.microbackend.ui.sdl.bitsPerPixel", "32" },

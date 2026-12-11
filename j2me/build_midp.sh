@@ -62,8 +62,11 @@ done
 # our native pixel loops for the software toolkit (see midp/native/mya_blit.c)
 $QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -o "$(win "$OBJ/wrap/mya_blit.o")" "$(win "$J2ME/midp/native/mya_blit.c")"
 OBJS="$OBJS $(win "$OBJ/wrap/mya_blit.o")"
+# MMAPI sound through the BB10 media renderer (see midp/native/mya_sound.c)
+$QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -o "$(win "$OBJ/wrap/mya_sound.o")" "$(win "$J2ME/midp/native/mya_sound.c")"
+OBJS="$OBJS $(win "$OBJ/wrap/mya_sound.o")"
 $QXX -shared -o "$(win "$STAGE/midplib/libsdljava.so")" $OBJS \
-     -lbps -lscreen -lEGL -lGLESv2 -lGLESv1_CM -lasound -lxml2 -lpng14 -lz -lm -lsocket
+     -lmmrndclient -lstrm -lbps -lscreen -lEGL -lGLESv2 -lGLESv1_CM -lasound -lxml2 -lpng14 -lz -lm -lsocket
 READELF="$NDKBIN/ntoarmv7-readelf"
 if "$READELF" -d "$(win "$STAGE/midplib/libsdljava.so")" | grep -q TEXTREL; then
     echo "ERROR: libsdljava.so has text relocations (BB10 refuses them)"; exit 1
@@ -126,10 +129,28 @@ perl -0pi -e '
         or die "drawRGB not found\n";' "$VSRC"
 grep -q "MyaBlit.fill" "$VSRC" && grep -q "MyaBlit.blit" "$VSRC" || { echo "ERROR: VirtualGraphics patch did not apply"; exit 1; }
 
+# Sound: every audio type goes to our MyaPlayer (BB10 media renderer) when the sound engine in
+# configuration.cfg is "MYA". MIDPath's Manager also handed out ONE shared player object per
+# handler class; give each createPlayer() its own, so music and effects can coexist.
+DSRC="$OBJ/patchsrc/org/thenesis/midpath/mmedia/DefaultConfiguration.java"
+MSRC="$OBJ/patchsrc/javax/microedition/media/Manager.java"
+mkdir -p "$(dirname "$DSRC")" "$(dirname "$MSRC")"
+cp "$CORE/org/thenesis/midpath/mmedia/DefaultConfiguration.java" "$DSRC"
+cp "$CORE/javax/microedition/media/Manager.java" "$MSRC"
+perl -0pi -e '
+    s/if \(soundEngineName\.equalsIgnoreCase\("SDL"\)\) \{/if (soundEngineName.equalsIgnoreCase("MYA")) {\n\t\tString[] myaTypes = { "audio\/midi", "audio\/mid", "audio\/x-midi", "audio\/x-mid", "audio\/sp-midi", "audio\/x-wav", "audio\/wav", "audio\/mpeg", "audio\/mp3", "audio\/amr", "audio\/ogg", "audio\/aac", "audio\/mp4" };\n\t\tfor (int myaI = 0; myaI < myaTypes.length; myaI++) {\n\t\t\thandlers.put(myaTypes[myaI], "org.thenesis.midpath.mmedia.MyaPlayer");\n\t\t\tsupportedProtocols.put(myaTypes[myaI], hfProtocols);\n\t\t}\n\t} else if (soundEngineName.equalsIgnoreCase("SDL")) {/
+        or die "sound engine switch not found\n";' "$DSRC"
+perl -0pi -e '
+    s/if \(p == null\) \{(\s*p = \(BasicPlayer\) handlerClass\.newInstance\(\);)/{$1/
+        or die "player reuse not found\n";' "$MSRC"
+grep -q "MyaPlayer" "$DSRC" || { echo "ERROR: DefaultConfiguration patch did not apply"; exit 1; }
+
 VT="$J2ME/midp/java/org/thenesis/midpath/ui/toolkit/virtual"
-"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -sourcepath "" -d "$(win "$OBJ/classes")" \
+# (the JDK runtime goes LAST: Manager uses java.util.List, which CVM has but cldc1.1.jar lacks)
+"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP;$(win "$JDK/jre/lib/rt.jar")" -sourcepath "" -d "$(win "$OBJ/classes")" \
     "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" \
     "$(win "$VT/RawFontPeer.java")" "$(win "$VT/MyaBlit.java")" "$(win "$VT/VirtualImage.java")" "$(win "$VSRC")" \
+    "$(win "$J2ME/midp/java/org/thenesis/midpath/mmedia/MyaPlayer.java")" "$(win "$DSRC")" "$(win "$MSRC")" \
     "$(win "$GSRC")" "$(win "$ISRC")" $KSRC
 
 # Vietnamese font: rasterise Be Vietnam Pro on the host into /mya/font.bin (see FontGen.java)
