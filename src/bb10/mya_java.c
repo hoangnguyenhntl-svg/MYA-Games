@@ -193,11 +193,16 @@ int mya_java_run(MyaGame *g)
 	printf("=== MYA Games: Java ===\ntime: %sgame: %s\nscreen: %dx%d\ncwd: %s\n", ctime(&now), g->path, w, h, cwd);
 
 	/* leave cleanly: battery saves, audio device, window - the Java VM opens its own */
-	printf("[host] saving / closing sound\n");
+	printf("[host] saving\n");
 	update_backup_force();
-	sound_exit();
-	printf("[host] closing the window\n");
-	SDL_Quit();
+	SDL_PauseAudio(1);
+	/* 0.3.0 hung in SDL_Quit() here (its log ended at "closing the window"). Do not tear the
+	   window down ourselves: mark every descriptor close-on-exec, so the system drops the old
+	   screen context, window and audio device at the moment the Java VM replaces this program. */
+	{
+		int d;
+		for (d = 3; d < 1024; d++) fcntl(d, F_SETFD, FD_CLOEXEC);
+	}
 
 	{
 		const char *argv[16];

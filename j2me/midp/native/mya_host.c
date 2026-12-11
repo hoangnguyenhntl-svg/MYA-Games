@@ -8,6 +8,7 @@
  */
 #include <jni.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -37,7 +38,9 @@ Java_mya_Host_nleave(JNIEnv *env, jclass cls, jstring jhost)
     if (h) {
         sigset_t none;
         int me = pthread_self(), t;
-        SDL_Quit();                /* closes our window; MYA Games opens its own */
+        /* no SDL_Quit(): it hung in the other direction (0.3.0). Close-on-exec on every
+           descriptor makes the system drop our window when the menu program takes over. */
+        for (t = 3; t < 1024; t++) fcntl(t, F_SETFD, FD_CLOEXEC);
         sigemptyset(&none);        /* the VM blocks signals; the menu must not inherit that */
         sigprocmask(SIG_SETMASK, &none, NULL);
         execl(host, "gpsp", (char *) NULL);
