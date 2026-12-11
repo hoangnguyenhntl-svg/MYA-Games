@@ -163,7 +163,12 @@ EDITS = [
      "    sigaction(SIGSEGV, &sa, NULL);\n"
      "    sigaction(SIGBUS, &sa, NULL);\n"
      "    sigaction(SIGILL, &sa, NULL);\n"
-     "    fprintf(stderr, \"[cvm] fault reporter installed\\n\");\n}\n"
+     "    {\n"
+     "        Dl_info di;\n"
+     "        memset(&di, 0, sizeof di);\n"
+     "        dladdr((void *)qnxInstallFault, &di);\n"
+     "        fprintf(stderr, \"[cvm] fault reporter installed, cvm base %p\\n\", di.dli_fbase);\n"
+     "    }\n}\n"
      "#endif\n\n"
      "static CVMProperties props;\n"),
     # Keep the reporter: CVM's own crash() handler only SIGSTOPs.

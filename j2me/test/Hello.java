@@ -90,9 +90,11 @@ public class Hello {
         p("    OK " + (System.currentTimeMillis() - s0) + " ms");
 
         p("  b. empty thread start+join");
-        Thread t = new Thread() { public void run() { } };
+        Thread t = new Thread() { public void run() { p("    child run()"); } };
         t.start();
         p("    started");
+        for (int i = 0; i < 20 && t.isAlive(); i++) Thread.sleep(100);
+        p("    isAlive after <=2 s: " + t.isAlive());
         t.join();
         p("    OK");
 
