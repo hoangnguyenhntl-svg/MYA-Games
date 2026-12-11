@@ -4,7 +4,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.mya.j2metest</id>
     <name>MYA J2ME Test</name>
-    <versionNumber>0.1.2</versionNumber>
+    <versionNumber>0.1.3</versionNumber>
     <buildId>1</buildId>
     <description>CVM (phoneME Advanced) smoke test: runs Hello and writes misc/j2me_test.log</description>
     <author>VAM</author>
@@ -26,7 +26,7 @@
     </configuration>
 
     <initialWindow>
-        <aspectRatio>landscape</aspectRatio>
+        <aspectRatio>portrait</aspectRatio>
         <autoOrients>false</autoOrients>
         <systemChrome>none</systemChrome>
         <transparent>false</transparent>

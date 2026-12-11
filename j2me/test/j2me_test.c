@@ -3,6 +3,7 @@
  * /accounts/1000/shared/misc/j2me_test.log (Files > misc on the phone).
  */
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 #define LOG_DIR  "/accounts/1000/shared/misc"
 #define LOG_PATH LOG_DIR "/j2me_test.log"
 #define CVM      "app/native/bin/cvm"
+#define TIMEOUT_S 60
 
 static void show_file(const char *path)
 {
@@ -64,8 +66,21 @@ int main(int argc, char **argv)
         printf("fork failed: %s\n", strerror(errno));
         return 1;
     }
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-        ;
+    /* Wait up to TIMEOUT_S seconds, then kill cvm so the log always ends. */
+    for (;;) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno != EINTR))
+            break;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (t1.tv_sec - t0.tv_sec >= TIMEOUT_S) {
+            printf("\n*** TIMEOUT: cvm still running after %d s, killing it\n", TIMEOUT_S);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+                ;
+            break;
+        }
+        usleep(100 * 1000);
+    }
     clock_gettime(CLOCK_MONOTONIC, &t1);
 
     printf("--- end ---\n");
