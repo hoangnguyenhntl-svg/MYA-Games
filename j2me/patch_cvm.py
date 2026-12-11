@@ -32,6 +32,16 @@ EDITS = [
      "LINKLIBS     \t+= -lpthread -ldl $(LINK_ARCH_LIBS)\n"
      "endif"),
 
+    # Test/demo class rules pass POSIX paths joined with ';' to javac.exe, which can't read them.
+    ("build/share/rules.mk",
+     "$(CVM_BUILDTIME_CLASSESZIP)$(PS)$(LIB_CLASSESDIR)",
+     "$(call POSIX2HOST,$(CVM_BUILDTIME_CLASSESZIP))$(PS)$(call POSIX2HOST,$(LIB_CLASSESDIR))",
+     "all"),
+     "all"),
+    ("build/share/rules.mk",
+     "-classpath $(CVM_TEST_CLASSESDIR)$(PS)$(TEST_JARFILES) \\",
+     "-classpath $(call POSIX2HOST,$(CVM_TEST_CLASSESDIR))$(PS)$(TEST_JARFILES) \\"),
+
     # --- OS layer (src/linux) -----------------------------------------------------------------
     ("src/linux/javavm/include/path_md.h",
      "#include <linux/limits.h>",
@@ -59,7 +69,9 @@ EDITS = [
 
 def main():
     failed = 0
-    for rel, old, new in EDITS:
+    for e in EDITS:
+        rel, old, new = e[:3]
+        count = -1 if len(e) > 3 and e[3] == "all" else 1
         path = os.path.join(CDC, rel)
         with open(path, "rb") as f:
             s = f.read().decode("latin-1").replace("\r\n", "\n")
@@ -67,7 +79,7 @@ def main():
             print("PATCH FAILED: %s: text not found:\n  %s" % (rel, old.splitlines()[0]))
             failed += 1
             continue
-        s = s.replace(old, new, 1)
+        s = s.replace(old, new, count)
         with open(path, "wb") as f:
             f.write(s.encode("latin-1"))
         print("patched %s" % rel)
