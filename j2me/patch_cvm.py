@@ -37,7 +37,6 @@ EDITS = [
      "$(CVM_BUILDTIME_CLASSESZIP)$(PS)$(LIB_CLASSESDIR)",
      "$(call POSIX2HOST,$(CVM_BUILDTIME_CLASSESZIP))$(PS)$(call POSIX2HOST,$(LIB_CLASSESDIR))",
      "all"),
-     "all"),
     ("build/share/rules.mk",
      "-classpath $(CVM_TEST_CLASSESDIR)$(PS)$(TEST_JARFILES) \\",
      "-classpath $(call POSIX2HOST,$(CVM_TEST_CLASSESDIR))$(PS)$(TEST_JARFILES) \\"),
