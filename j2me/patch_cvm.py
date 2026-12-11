@@ -43,7 +43,7 @@ EDITS = [
 
     ("build/share/jcc.mk",
      "@CLASSPATH=$(CVM_JCC_CLASSPATH)$(PS)$(CVM_JCC_SRCPATH)$(PS)$(CVM_DERIVEDROOT)/javavm/runtime;",
-     "@CLASSPATH='$(call POSIX2HOST,$(CVM_JCC_CLASSPATH))$(PS)$(call POSIX2HOST,$(CVM_JCC_SRCPATH))$(PS)$(call POSIX2HOST,$(CVM_DERIVEDROOT)/javavm/runtime)';"),
+     "@CLASSPATH=$(call POSIX2HOST,$(CVM_JCC_CLASSPATH))$(PS)$(call POSIX2HOST,$(CVM_JCC_SRCPATH))$(PS)$(call POSIX2HOST,$(CVM_DERIVEDROOT)/javavm/runtime);"),
 
     # --- OS layer (src/linux) -----------------------------------------------------------------
     ("src/linux/javavm/include/path_md.h",
