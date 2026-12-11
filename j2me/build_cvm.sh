@@ -14,7 +14,8 @@ STAGE=$J2ME/stage
 export QNX_TARGET=C:/bbndk/target_10_3_1_995/qnx6
 export QNX_HOST=C:/bbndk/host_10_3_1_12/win32/x86
 NDKBIN=/c/bbndk/host_10_3_1_12/win32/x86/usr/bin
-export PATH="$NDKBIN:$PATH"
+# NDK bin goes LAST: it ships its own uname/sed/etc. that confuse the CDC makefiles
+export PATH="$PATH:$NDKBIN"
 JDK=$(cygpath -u "$JAVA_HOME")
 
 echo "== toolchain =="
@@ -34,7 +35,7 @@ cp "$J2ME/cdc-bb10/GNUmakefile" "$CDC/build/linux-arm-bb10/"
 
 echo "== build CVM =="
 cd "$CDC/build/linux-arm-bb10"
-make JDK_HOME="$JDK" TARGET_CC="$CC" TARGET_AR="$AR" TARGET_RANLIB="$RANLIB" \
+make UNAME_OS=CYGWIN_NT JDK_HOME="$JDK" TARGET_CC="$CC" TARGET_AR="$AR" TARGET_RANLIB="$RANLIB" \
      CVM_TARGET_TOOLS_PREFIX="$NDKBIN/ntoarmv7-"
 ls -la bin lib
 
@@ -43,7 +44,7 @@ rm -rf "$STAGE" && mkdir -p "$STAGE/classes"
 "$JDK/bin/javac" -source 1.4 -target 1.4 -nowarn -d "$STAGE/classes" "$J2ME/test/Hello.java"
 (cd "$STAGE/classes" && "$JDK/bin/jar" cf ../hello.jar *.class)
 rm -rf "$STAGE/classes"
-qcc -Vgcc_ntoarmv7le -O2 -o "$STAGE/j2me_test" "$J2ME/test/j2me_test.c"
+"$NDKBIN/qcc" -Vgcc_ntoarmv7le -O2 -o "$STAGE/j2me_test" "$J2ME/test/j2me_test.c"
 
 cp -r bin lib "$STAGE/"
 cp "$REPO/media/mgs-icon.png" "$STAGE/icon.png"
