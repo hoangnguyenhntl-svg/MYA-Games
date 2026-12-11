@@ -91,6 +91,11 @@ EDITS = [
     ("src/linux/native/java/lang/UNIXProcess_md.c",
      "#include <wait.h>\n",
      "#include <sys/wait.h>\n"),
+    # QNX: no <langinfo.h>; empty codeset -> default ISO8859_1 converter.
+    ("src/linux/javavm/runtime/java_props_md.c",
+     "#include <langinfo.h>           /* For nl_langinfo */\n",
+     "#ifdef __QNX__\n#define CODESET 0\n#define nl_langinfo(x) \"\"\n"
+     "#else\n#include <langinfo.h>           /* For nl_langinfo */\n#endif\n"),
 ]
 
 
