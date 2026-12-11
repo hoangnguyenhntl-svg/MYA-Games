@@ -119,7 +119,11 @@ public class SDLBackend implements UIBackend {
             statCopy += t1 - t0; statBlit += t2 - t1; statPost += t3 - t2;
             if (++statFrames == 100) {
                 long now = System.currentTimeMillis();
-                System.out.println("[mya] 100 frames in " + (now - statSince) + " ms: copy " + statCopy + " blit " + statBlit + " post " + statPost + " ms");
+                // draw = time inside the native image / fill loops, with their call and pixel counts
+                System.out.println("[mya] 100 frames in " + (now - statSince) + " ms: copy " + statCopy + " blit " + statBlit + " post " + statPost
+                    + " ms, draw " + org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(0) + " ms / "
+                    + org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(1) + " calls / "
+                    + org.thenesis.midpath.ui.toolkit.virtual.MyaBlit.stat(2) + " kpx");
                 statFrames = 0; statCopy = statBlit = statPost = 0; statSince = now;
             }
         } catch (SDLException e) {

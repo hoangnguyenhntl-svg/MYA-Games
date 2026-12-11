@@ -59,6 +59,9 @@ for m in SDLMain SDLVideo SDLEvent SDLAudio SDLJoystick SDLCdrom; do
     $QCC -c $COMMON -w $JNI_INC -I"$(win "$SDL/include")" -o "$(win "$o")" "$(win "$WRAP/${m}_wrap.c")"
     OBJS="$OBJS $(win "$o")"
 done
+# our native pixel loops for the software toolkit (see midp/native/mya_blit.c)
+$QCC -c $COMMON -Wc,-std=gnu99 $JNI_INC -o "$(win "$OBJ/wrap/mya_blit.o")" "$(win "$J2ME/midp/native/mya_blit.c")"
+OBJS="$OBJS $(win "$OBJ/wrap/mya_blit.o")"
 $QXX -shared -o "$(win "$STAGE/midplib/libsdljava.so")" $OBJS \
      -lbps -lscreen -lEGL -lGLESv2 -lGLESv1_CM -lasound -lxml2 -lpng14 -lz -lm -lsocket
 READELF="$NDKBIN/ntoarmv7-readelf"
@@ -110,10 +113,23 @@ grep -q "KEYCODE_SELECT = -5" "$OBJ/patchsrc/com/sun/midp/configurator/Constants
 perl -0pi -e 's/(\t\telse if \(keyCode == Constants\.KEYCODE_UP\)\s*\n\s*return Canvas\.UP;\s*\n)(\s*else\s*\n\s*return -1;)/$1\t\telse if (keyCode == Canvas.KEY_NUM2)\n\t\t\treturn Canvas.UP;\n\t\telse if (keyCode == Canvas.KEY_NUM8)\n\t\t\treturn Canvas.DOWN;\n\t\telse if (keyCode == Canvas.KEY_NUM4)\n\t\t\treturn Canvas.LEFT;\n\t\telse if (keyCode == Canvas.KEY_NUM6)\n\t\t\treturn Canvas.RIGHT;\n\t\telse if (keyCode == Canvas.KEY_NUM5)\n\t\t\treturn Canvas.FIRE;\n$2/' \
     "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java"
 grep -q "KEY_NUM5" "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java" || { echo "ERROR: number pad patch did not apply"; exit 1; }
+# Speed: MIDPath fills rectangles and draws RGB arrays with per-pixel Java loops, which our
+# interpreter-only CVM runs slowly. Route both to the C loops in MyaBlit (images: see our
+# VirtualImage.java).
+VSRC="$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/VirtualGraphics.java"
+mkdir -p "$(dirname "$VSRC")"
+cp "$CORE/org/thenesis/midpath/ui/toolkit/virtual/VirtualGraphics.java" "$VSRC"
+perl -0pi -e '
+    s/for \(int ry = 0; ry < h; ry\+\+\) \{\s*drawSpan\(surface\.data, \(y0 \+ ry\) \* surface\.width \+ x0, w\);\s*\}/MyaBlit.fill(surface.data, surface.width, x0, y0, x1, y1, internalColor);/
+        or die "fillRect loop not found\n";
+    s/(boolean processAlpha\) \{[ \t\r]*\n)/$1\t\tif (surface != null && rgbData != null && scanlength >= width) {\n\t\t\tMyaBlit.blit(rgbData, offset, scanlength, 0, 0, width, height, 0, surface.data, surface.width, x + transX, y + transY,\n\t\t\t\t\tclipRectangle.xmin, clipRectangle.ymin, clipRectangle.xmax, clipRectangle.ymax, processAlpha ? MyaBlit.ALPHA : MyaBlit.OPAQUE);\n\t\t\treturn;\n\t\t}\n/
+        or die "drawRGB not found\n";' "$VSRC"
+grep -q "MyaBlit.fill" "$VSRC" && grep -q "MyaBlit.blit" "$VSRC" || { echo "ERROR: VirtualGraphics patch did not apply"; exit 1; }
 
+VT="$J2ME/midp/java/org/thenesis/midpath/ui/toolkit/virtual"
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -sourcepath "" -d "$(win "$OBJ/classes")" \
     "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" \
-    "$(win "$J2ME/midp/java/org/thenesis/midpath/ui/toolkit/virtual/RawFontPeer.java")" \
+    "$(win "$VT/RawFontPeer.java")" "$(win "$VT/MyaBlit.java")" "$(win "$VT/VirtualImage.java")" "$(win "$VSRC")" \
     "$(win "$GSRC")" "$(win "$ISRC")" $KSRC
 
 # Vietnamese font: rasterise Be Vietnam Pro on the host into /mya/font.bin (see FontGen.java)
