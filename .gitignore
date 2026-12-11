@@ -10,3 +10,5 @@ cores/out/
 *.bar
 build.log
 media/mgs_icon_src.png
+j2me/stage/
+j2me/obj-midp/

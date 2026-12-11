@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!-- MYA J2ME: step 2 of the J2ME emulator - phoneME CVM + MIDPath (MIDP 2.0) + SDL on BB10.
+     Separate app id, installs next to MYA Games. Packaged from j2me/ (asset paths are relative
+     to that folder): blackberry-nativepackager ... midp/bar-descriptor.xml -->
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+    <id>com.mya.j2me</id>
+    <name>MYA J2ME</name>
+    <versionNumber>0.2.0</versionNumber>
+    <buildId>1</buildId>
+    <description>J2ME games (MIDP 2.0): puts .jar games from misc/roms/j2me on screen. Log: misc/j2me/log.txt</description>
+    <author>VAM</author>
+    <category>core.games</category>
+    <icon>
+       <image>icon.png</image>
+    </icon>
+    <permission system="true">run_native</permission>
+    <permission>access_shared</permission>
+
+    <asset path="stage/icon.png">icon.png</asset>
+    <asset path="stage/bin/cvm" type="Qnx/Elf">bin/cvm</asset>
+    <asset path="stage/lib">lib</asset>
+    <asset path="stage/midp">midp</asset>
+    <!-- executable mapping needs the Elf type (mode 555), so the library is its own asset -->
+    <asset path="stage/midplib/libsdljava.so" type="Qnx/Elf">midp/lib/libsdljava.so</asset>
+    <asset path="stage/mya_j2me" entry="true" type="Qnx/Elf">mya_j2me</asset>
+
+    <configuration name="Device-Release">
+       <platformArchitecture>armle-v7</platformArchitecture>
+    </configuration>
+
+    <initialWindow>
+        <aspectRatio>portrait</aspectRatio>
+        <autoOrients>false</autoOrients>
+        <systemChrome>none</systemChrome>
+        <transparent>false</transparent>
+    </initialWindow>
+</qnx>

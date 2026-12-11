@@ -1,0 +1,99 @@
+#!/bin/bash
+# MYA J2ME step 2a: MIDPath (MIDP 2.0) on the CVM built by build_cvm.sh.
+#   $1 = path to the bittboy-j2me checkout (prebuilt MIDPath jars + sdljava JNI sources)
+# Expects j2me/stage/bin/cvm and j2me/stage/lib (build_cvm.sh, or unpacked from a CI BAR).
+# Needs: BB10 NDK in C:\bbndk, JAVA_HOME = JDK 8. Runs in MSYS2 / Git Bash.
+#
+# Builds:
+#   stage/midplib/libsdljava.so    BlackBerry SDL 1.2 (vendor/SDL) + TouchControlOverlay + the
+#                                  sdljava JNI wrappers, in ONE shared library
+#   stage/midp/dist/mya-patch.jar  our SDLBackend (BB10 event thread, keyboard -> keypad)
+#   stage/midp/keytest.jar         picture + key test MIDlet
+#   stage/mya_j2me                 launcher (execs cvm)
+set -eo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+REF=$(cd "$1" && pwd)
+J2ME=$REPO/j2me
+STAGE=$J2ME/stage
+MIDPATH=$REF/midpath
+OBJ=$J2ME/obj-midp
+
+export QNX_TARGET=C:/bbndk/target_10_3_1_995/qnx6
+export QNX_HOST=C:/bbndk/host_10_3_1_12/win32/x86
+NDKBIN=/c/bbndk/host_10_3_1_12/win32/x86/usr/bin
+export PATH="$PATH:$NDKBIN"
+JDK=$(cygpath -u "$JAVA_HOME")
+QCC="$NDKBIN/qcc -Vgcc_ntoarmv7le"
+QXX="$NDKBIN/qcc -Vgcc_ntoarmv7le -lang-c++"
+win() { cygpath -m "$1"; }
+
+[ -x "$STAGE/bin/cvm" ] || [ -f "$STAGE/bin/cvm" ] || { echo "ERROR: $STAGE/bin/cvm missing (run build_cvm.sh first)"; exit 1; }
+rm -rf "$STAGE/midp" "$STAGE/midplib" "$OBJ"
+mkdir -p "$STAGE/midplib" "$STAGE/midp/dist" "$OBJ/sdl" "$OBJ/tco" "$OBJ/wrap" "$OBJ/classes"
+
+echo "== libsdljava.so: SDL + TCO + JNI wrappers =="
+SDL=$REPO/vendor/SDL
+TCO=$REPO/vendor/TCO
+COMMON="-O2 -fPIC -fno-strict-aliasing -D__PLAYBOOK__ -D__QNXNTO__"
+SDL_INC="-I$(win "$SDL/include") -I$(win "$TCO/public") -I$(win "$TCO/inc") -I$(win "$SDL/src") -I$(win "$SDL/src/video") -I$(win "$SDL/src/events") -I$(win "$SDL/src/audio") -I$(win "$SDL/src/thread") -I$(win "$SDL/src/timer")"
+OBJS=""
+for f in $(cat "$SDL/files.txt"); do
+    o="$OBJ/sdl/$(echo "$f" | tr '/' '_' | sed 's/\.c$/.o/')"
+    $QCC -c $COMMON -Wc,-std=gnu99 $SDL_INC -o "$(win "$o")" "$(win "$SDL/src/$f")"
+    OBJS="$OBJS $(win "$o")"
+done
+for f in "$TCO"/src/*.cpp; do
+    o="$OBJ/tco/$(basename "$f" .cpp).o"
+    $QXX -c $COMMON -I"$(win "$TCO/public")" -I"$(win "$TCO/inc")" -o "$(win "$o")" "$(win "$f")"
+    OBJS="$OBJS $(win "$o")"
+done
+WRAP=$MIDPATH/external/sdljava-cldc/native
+# GNU Classpath JNI headers; its jni_md.h is a symlink (a plain text file on Windows): copy the real one
+mkdir -p "$OBJ/jni"
+cp "$REF/classpath-0.99/include/jni.h" "$OBJ/jni/jni.h"
+cp "$REF/classpath-0.99/include/jni_md-x86-linux-gnu.h" "$OBJ/jni/jni_md.h"
+JNI_INC="-I$(win "$OBJ/jni")"
+for m in SDLMain SDLVideo SDLEvent SDLAudio SDLJoystick SDLCdrom; do
+    o="$OBJ/wrap/${m}_wrap.o"
+    $QCC -c $COMMON -w $JNI_INC -I"$(win "$SDL/include")" -o "$(win "$o")" "$(win "$WRAP/${m}_wrap.c")"
+    OBJS="$OBJS $(win "$o")"
+done
+$QXX -shared -o "$(win "$STAGE/midplib/libsdljava.so")" $OBJS \
+     -lbps -lscreen -lEGL -lGLESv2 -lGLESv1_CM -lasound -lxml2 -lpng14 -lz -lm -lsocket
+READELF="$NDKBIN/ntoarmv7-readelf"
+if "$READELF" -d "$(win "$STAGE/midplib/libsdljava.so")" | grep -q TEXTREL; then
+    echo "ERROR: libsdljava.so has text relocations (BB10 refuses them)"; exit 1
+fi
+ls -la "$STAGE/midplib"
+
+echo "== MIDPath jars + configuration =="
+cp "$MIDPATH"/dist/*.jar "$STAGE/midp/dist/"
+rm -f "$STAGE/midp/dist/midpath-demos.jar" "$STAGE/midp/dist/jsr226-svg-awt.jar"
+cp -r "$MIDPATH/configuration" "$STAGE/midp/"
+
+echo "== mya-patch.jar (SDLBackend for BB10) + keytest.jar =="
+D="$(win "$STAGE/midp/dist")"
+BCP="$D/cldc1.1.jar;$D/midpath.jar;$D/microbackend.jar;$D/sdljava-cldc.jar"
+JFLAGS="-source 1.4 -target 1.4 -nowarn -encoding UTF-8"
+"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/classes")" \
+    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")"
+(cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org)
+mkdir -p "$OBJ/keytest"
+"$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/keytest")" "$(win "$J2ME/midp/test/KeyTest.java")"
+cat > "$OBJ/keytest.mf" <<'EOF'
+MIDlet-1: KeyTest, , KeyTest
+MIDlet-Name: MYA KeyTest
+MIDlet-Vendor: MYA
+MIDlet-Version: 1.0
+MicroEdition-Configuration: CLDC-1.1
+MicroEdition-Profile: MIDP-2.0
+EOF
+(cd "$OBJ/keytest" && "$JDK/bin/jar" cfm "$(win "$STAGE/midp/keytest.jar")" "$(win "$OBJ/keytest.mf")" *.class)
+
+echo "== launcher =="
+$QCC -O2 -o "$(win "$STAGE/mya_j2me")" "$(win "$J2ME/midp/mya_j2me.c")"
+[ -f "$STAGE/icon.png" ] || cp "$REPO/media/mgs-icon.png" "$STAGE/icon.png"
+
+echo "== staged =="
+find "$STAGE" -maxdepth 3 | sort
