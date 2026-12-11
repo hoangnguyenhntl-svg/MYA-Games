@@ -45,6 +45,18 @@ EDITS = [
      "@CLASSPATH=$(CVM_JCC_CLASSPATH)$(PS)$(CVM_JCC_SRCPATH)$(PS)$(CVM_DERIVEDROOT)/javavm/runtime;",
      "@CLASSPATH=$(call POSIX2HOST,$(CVM_JCC_CLASSPATH))$(PS)$(call POSIX2HOST,$(CVM_JCC_SRCPATH))$(PS)$(call POSIX2HOST,$(CVM_DERIVEDROOT)/javavm/runtime);"),
 
+    # --- ARM: multi-core safe atomics (CVM_MP_SAFE=true uses ldrex/strex, not swp). The memory
+    # barriers use the ARMv6 CP15 form, which user mode may not be allowed to run on ARMv7: use dmb.
+    ("src/arm/javavm/runtime/atomic_arm.S",
+     "mcr	p15, 0, r0, c7, c10, 4 /* data synchronization barrier */",
+     "dmb /* ARMv7 data memory barrier */"),
+    ("src/linux-arm/javavm/include/sync_arch.h",
+     '"mcr p15, 0, %0, c7, c10, 5;"',
+     '"dmb;"'),
+    ("src/linux-arm/javavm/include/sync_arch.h",
+     '"mcr p15, 0, %1, c7, c10, 5"',
+     '"dmb"'),
+
     # --- OS layer (src/linux) -----------------------------------------------------------------
     ("src/linux/javavm/include/path_md.h",
      "#include <linux/limits.h>",

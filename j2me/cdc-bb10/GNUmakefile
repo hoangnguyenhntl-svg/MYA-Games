@@ -9,8 +9,8 @@
 #
 USE_VERBOSE_MAKE ?= true
 
-ASM_ARCH_FLAGS		=
-CC_ARCH_FLAGS		= -O2 -fno-strict-aliasing -D_GNU_SOURCE -D_QNX_SOURCE
+ASM_ARCH_FLAGS		= -marm
+CC_ARCH_FLAGS		= -marm -O2 -fno-strict-aliasing -D_GNU_SOURCE -D_QNX_SOURCE
 CC_ARCH_FLAGS_FDLIB	=
 CC_ARCH_FLAGS_LOOP 	=
 LINK_ARCH_FLAGS		=
@@ -25,6 +25,9 @@ CVM_JIT			= false
 CVM_JIT_USE_FP_HARDWARE	= false
 CVM_JVMTI		= false
 CVM_DEBUG		= false
+
+# Passport is multi-core: ldrex/strex atomics + dmb barriers.
+CVM_MP_SAFE		= true
 
 # The compiler is arm-unknown-nto-qnx8.0.0eabi, not linux: skip the -dumpmachine check.
 CVM_COMPILER_INCOMPATIBLE = false
