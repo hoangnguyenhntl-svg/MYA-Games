@@ -100,6 +100,50 @@ EDITS = [
     ("src/linux/native/java/net/PlainSocketImpl_md.c",
      "#ifndef __linux__\n#include <sys/filio.h>",
      "#ifdef __QNX__\n#include <sys/ioctl.h>\n#elif !defined(__linux__)\n#include <sys/filio.h>"),
+
+    # --- Step 1: leave java.net natives out (Linux/Solaris-only code; J2ME
+    # games rarely use sockets). Natives are looked up lazily, so using
+    # java.net gives UnsatisfiedLinkError instead of a link failure. ---
+    ("build/share/defs.mk", "\tDatagramPacket.o \\\n", ""),
+    ("build/share/defs.mk", "\tInetAddress.o \\\n", ""),
+    ("build/share/defs.mk", "\tInet4Address.o \\\n\tInet6Address.o \\\n\tnet_util.o \\\n", ""),
+    ("build/linux/defs_cdc.mk",
+     "\tInet4AddressImpl_md.o \\\n\tInet6AddressImpl_md.o \\\n"
+     "\tInetAddressImplFactory.o \\\n\tNetworkInterface.o \\\n"
+     "\ttimezone_md.o \\\n\tPlainDatagramSocketImpl_md.o \\\n\tnet_util_md.o",
+     "\ttimezone_md.o"),
+    ("build/linux/defs_foundation.mk",
+     "\tSocketInputStream_md.o \\\n\tSocketOutputStream_md.o \\\n\tPlainSocketImpl_md.o \\\n",
+     ""),
+
+    # QNX: has stat64 semantics in plain stat; use the Linux branches.
+    ("src/linux/native/java/io/UnixFileSystem_md.c",
+     "#if !defined(_LFS_LARGEFILE) || !_LFS_LARGEFILE\n",
+     "#ifdef __QNX__\n#define stat64 stat\n#endif\n"
+     "#if !defined(__QNX__) && (!defined(_LFS_LARGEFILE) || !_LFS_LARGEFILE)\n"),
+    ("src/linux/native/java/io/UnixFileSystem_md.c",
+     "#ifdef __linux__\n", "#if defined(__linux__) || defined(__QNX__)\n", "all"),
+    # QNX: use the Linux time zone code (TZ env, /etc/localtime).
+    ("src/linux/javavm/runtime/timezone_md.c",
+     "#ifdef __linux__\n", "#if defined(__linux__) || defined(__QNX__)\n", "all"),
+
+    # Windows host: javazic paths must be Windows paths for javac/java.
+    ("build/share/rules_zoneinfo.mk",
+     "\t\t\t-d $(ZONEINFO_CLASSES_DIR)\t\t\t\\\n"
+     "\t\t\t@$(ZONEINFO_CLASSES_DIR)/.classes.list ;\t\\\n",
+     "\t\t\t-d $(call POSIX2HOST,$(ZONEINFO_CLASSES_DIR))\t\\\n"
+     "\t\t\t@$(call POSIX2HOST,$(ZONEINFO_CLASSES_DIR))/.classes.hlist ;\t\\\n"),
+    ("build/share/rules_zoneinfo.mk",
+     "\t     echo \"Compiling zic classes... \";\t\t\t\t\\\n",
+     "\t     echo \"Compiling zic classes... \";\t\t\t\t\\\n"
+     "\t     $(POSIX2HOST_FILTER) < $(ZONEINFO_CLASSES_DIR)/.classes.list"
+     " > $(ZONEINFO_CLASSES_DIR)/.classes.hlist ;\t\\\n"),
+    ("build/share/rules_zoneinfo.mk",
+     "$(CVM_JAVA) -classpath $(ZONEINFO_CLASSES_DIR) \\\n",
+     "$(CVM_JAVA) -classpath $(call POSIX2HOST,$(ZONEINFO_CLASSES_DIR)) \\\n"),
+    ("build/share/rules_zoneinfo.mk",
+     "-V \"$(TZDATA_VER)\" -d $(ZONEINFO_WORKDIR) $(TZFILES)",
+     "-V \"$(TZDATA_VER)\" -d $(call POSIX2HOST,$(ZONEINFO_WORKDIR)) $(call POSIX2HOST,$(TZFILES))"),
 ]
 
 
