@@ -5,7 +5,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.mya.j2me</id>
     <name>MYA J2ME</name>
-    <versionNumber>0.2.3</versionNumber>
+    <versionNumber>0.2.4</versionNumber>
     <buildId>1</buildId>
     <description>J2ME games (MIDP 2.0): puts .jar games from misc/roms/j2me on screen. Log: misc/j2me/log.txt</description>
     <author>VAM</author>

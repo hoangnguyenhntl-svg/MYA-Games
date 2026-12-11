@@ -85,8 +85,16 @@ FT="$J2ME/midp/patch/fillTriangle.java.txt" perl -0pi -e '
     open(F, "<", $ENV{FT}) or die "fillTriangle.java.txt: $!"; local $/; my $new = <F>; close F;
     s/[ \t]*public void fillTriangle\(int x1, int y1,.*?not yet implemented"\);\s*\}[ \t\r]*\n/$new/s
         or die "fillTriangle stub not found in Graphics.java\n";' "$GSRC"
+# MIDPath's PNG decoder: Chunk_iTXt.copy() does new String(null) on the registered prototype, so
+# every PNG with an iTXt (text) chunk fails with a NullPointerException (0.2.3: a game lost all
+# its pictures). Copy the fields null-safely.
+ISRC="$OBJ/patchsrc/org/thenesis/microbackend/ui/image/png/Chunk_iTXt.java"
+mkdir -p "$(dirname "$ISRC")"
+cp "$MIDPATH/components/microbackend/org/thenesis/microbackend/ui/image/png/Chunk_iTXt.java" "$ISRC"
+perl -pi -e 's/new String\((language|translated)\)/($1 == null ? null : new String($1))/' "$ISRC"
+grep -q "language == null" "$ISRC" || { echo "ERROR: Chunk_iTXt patch did not apply"; exit 1; }
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -sourcepath "" -d "$(win "$OBJ/classes")" \
-    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" "$(win "$GSRC")"
+    "$(win "$J2ME/midp/java/org/thenesis/microbackend/ui/sdl/SDLBackend.java")" "$(win "$GSRC")" "$(win "$ISRC")"
 (cd "$OBJ/classes" && "$JDK/bin/jar" cf "$(win "$STAGE/midp/dist/mya-patch.jar")" org javax)
 mkdir -p "$OBJ/keytest"
 "$JDK/bin/javac" $JFLAGS -bootclasspath "$BCP" -d "$(win "$OBJ/keytest")" "$(win "$J2ME/midp/test/KeyTest.java")"
