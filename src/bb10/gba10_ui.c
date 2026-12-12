@@ -168,14 +168,14 @@ static const char *const *guide_keys(int sys, int *n)
 	static const char *const ps1[]  = { "W A S D|Di chuyển", "L K|Tròn · X", "O I|Tam giác · Vuông", "Q P|L1 · R1", "E U|L2 · R2", "Space|Start", "Enter|Select" };
 	static const char *const arc[]  = { "W A S D|Di chuyển", "L K O I|Nút 1 - 4", "Enter|Bỏ xu", "Space|Start" };
 	static const char *const dflt[] = { "W A S D|Di chuyển", "L K|Nút A · B", "Space|Start", "Enter|Select" };
-	static const char *const java[] = { "W E R S D F Z X C|Phím số 1 - 9", "I J K L|Di chuyển", "Space|Chọn", "T Y|Phím mềm trái · phải", "A Q|Phím * · #", "M|Về menu" };
+	static const char *const java[] = { "W E R S D F X C V|Phím số 1 - 9", "I J N L|Lên · Trái · Xuống · Phải", "Space|Chọn", "Q P|Phím mềm trái · phải", "A G Z|Phím * · # · 0", "M|Về menu" };
 	switch (sys) {
 	case SYS_GBA:    *n = 5; return gba;
 	case SYS_SNES:   *n = 6; return snes;
 	case SYS_SEGA:   *n = 3; return sega;
 	case SYS_PS1:    *n = 7; return ps1;
 	case SYS_ARCADE: *n = 4; return arc;
-	case SYS_JAVA:   *n = 6; return java;
+	case SYS_JAVA:   { const char *const *k = mya_java_guide_keys(n); if (k) return k; } *n = 6; return java;
 	default:         *n = 4; return dflt;
 	}
 }
@@ -282,7 +282,7 @@ static void panel_render(int pw, int ph)
 	b = mya_text_width(MYA_LIGHT, P(14), buf);
 	mya_text(c, MYA_LIGHT, P(14), pw - P(24) - b, P(56), buf, C_GREY, 0);
 	if (b < w) b = w;
-	mya_text(c, MYA_SEMI, P(23), P(94), P(18), game_title[0] ? game_title : "MYA Games", C_INK, pw - P(94) - P(40) - b);
+	mya_text(c, MYA_SEMI, P(23), P(94), P(18), game_title[0] ? game_title : MYA_APP_NAME, C_INK, pw - P(94) - P(40) - b);
 	game_info(buf, sizeof(buf));
 	mya_text(c, MYA_LIGHT, P(14), P(95), P(54), buf, C_GREY, pw - P(95) - P(40) - b);
 
@@ -454,7 +454,7 @@ static void guide_render(void)
 	mya_clear(c, C_DARK);
 	/* paused game: name on the dark top */
 	mya_text(c, MYA_LIGHT, U(14), U(28), U(24), "Đang tạm dừng", C_GREY, 0);
-	w = mya_text(c, MYA_SEMI, U(26), U(28), U(46), game_title[0] ? game_title : "MYA Games", C_WHITE, U(560));
+	w = mya_text(c, MYA_SEMI, U(26), U(28), U(46), game_title[0] ? game_title : MYA_APP_NAME, C_WHITE, U(560));
 	pill(c, U(28), U(92), U(26), U(10), ms->label, MYA_SEMI, U(12), ms->badge, C_WHITE, 0);
 	game_info(buf, sizeof(buf));
 	mya_text(c, MYA_LIGHT, U(14), U(28) + mya_text_width(MYA_SEMI, U(12), ms->label) + U(32), U(95), buf, C_GREY, U(560));
@@ -467,6 +467,13 @@ static void guide_render(void)
 	ghit(c->w - U(96), sy, U(82), U(80), GH_CLOSE, 0);
 
 	y = sy + U(22);
+	if (game_sys == SYS_JAVA) {   /* Java games save by themselves: no slots, no quick save / load */
+		x = U(38);
+		w = pill_outline(c, x, y + U(8), U(44), U(22), "Về menu", U(15), MYA_RGB(0xDA, 0xDA, 0xDF), C_INK);
+		ghit(x - U(4), y + U(2), w + U(8), U(56), GH_MENU, 0);
+		y += U(8);
+		goto views_row;
+	}
 	mya_text(c, MYA_LIGHT, U(13), U(38), y, "Ô lưu", C_GREY, 0);
 	y += U(26); x = U(38);
 	for (i = 0; i < SLOT_COUNT; i++) {
@@ -484,6 +491,7 @@ static void guide_render(void)
 	w = pill_outline(c, x, y, U(44), U(22), "Về menu", U(15), MYA_RGB(0xDA, 0xDA, 0xDF), C_INK);
 	ghit(x - U(4), y - U(6), w + U(8), U(56), GH_MENU, 0);
 
+views_row:
 	y += U(66);
 	mya_text(c, MYA_LIGHT, U(13), U(38), y, "Kiểu hiển thị", C_GREY, 0);
 	y += U(26); x = U(38);
@@ -502,9 +510,11 @@ static void guide_render(void)
 	{
 		/* system keys, then the common ones, in two columns */
 		static const char *const common[] = { "Z X|Lưu · Tải nhanh", "1 - 5|Chọn ô lưu", "H|Hướng dẫn", "0|Về menu" };
-		int total = n + 4, rows = (total + 1) / 2, row_h = U(40);
+		static const char *const common_java[] = { "H|Hướng dẫn" };
+		int ncommon = game_sys == SYS_JAVA ? 1 : 4;
+		int total = n + ncommon, rows = (total + 1) / 2, row_h = U(40);
 		for (i = 0; i < total; i++) {
-			const char *e = i < n ? keys[i] : common[i - n];
+			const char *e = i < n ? keys[i] : (game_sys == SYS_JAVA ? common_java : common)[i - n];
 			char caps[48], *tok, *save, *bar;
 			int cx = U(38) + (i / rows) * U(330), cy = y + (i % rows) * row_h;
 			snprintf(caps, sizeof(caps), "%s", e);
@@ -520,6 +530,8 @@ static void guide_render(void)
 	mya_text_center(c, MYA_LIGHT, U(13), c->w / 2, c->h - U(48), "Chạm × hoặc bấm phím bất kỳ để chơi tiếp", C_GREY, 0);
 }
 
+void (*gba10_guide_hook)(int open) = 0;
+
 /* returns the key the sheet stands for: SDLK_z / SDLK_x (quick save / load), SDLK_0 (menu) or 0 */
 int gba10_guide(void)
 {
@@ -532,11 +544,13 @@ int gba10_guide(void)
 	mya_canvas_alloc(&guide_c, sw, sh);
 	if (!guide_c.px) return 0;
 	SDL_PauseAudio(1);
+	if (gba10_guide_hook) gba10_guide_hook(1);   /* Java: freezes the game process */
 	while (ret < 0) {
 		while (SDL_PollEvent(&ev)) {
 			if (ev.type == SDL_QUIT) { ret = 0; break; }
 			if (ev.type == SDL_KEYDOWN) {
 				SDLKey k = ev.key.keysym.sym;
+				if (game_sys == SYS_JAVA) { ret = k == SDLK_m ? SDLK_0 : 0; break; }   /* M = menu, any other key: back */
 				if (k == SDLK_z || k == SDLK_x || k == SDLK_0) { ret = k; break; }
 				if (k >= SDLK_1 && k <= SDLK_5) { savestate_slot = (u32)(k - SDLK_1); dirty = 1; continue; }
 				if (k == SDLK_n) { savestate_slot = (savestate_slot + 1) % SLOT_COUNT; dirty = 1; continue; }
@@ -572,6 +586,7 @@ int gba10_guide(void)
 			dirty = 0;
 		} else SDL_Delay(16);
 	}
+	if (gba10_guide_hook) gba10_guide_hook(0);
 	SDL_PauseAudio(0);
 	panel_dirty = 1;
 	return ret;
@@ -1492,9 +1507,9 @@ static void render_settings(MyaCanvas *c)
 	y += U(26);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Menu: 1-5 đổi màn · Q / P đổi tab · A / D chọn · Enter chơi · F tìm · K quay lại", C_SOFT, U(676)); y += U(22);
 #ifdef MYA_JAVA_ONLY
-	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W E R · S D F · Z X C = phím số 1 - 9 · I J K L di chuyển · Space chọn", C_GREY, U(676)); y += U(20);
-	mya_text(c, MYA_LIGHT, U(13), U(22), y, "T / Y = phím mềm trái / phải · A = * · Q = # · M = về menu", C_GREY, U(676)); y += U(30);
-	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Java 0.3 · phoneME CVM, MIDPath, TinySoundFont (GPL) · Giao diện MYA Games", C_GREY, U(676));
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W E R · S D F · X C V = phím số 1 - 9 · Z = 0 · I J N L = lên trái xuống phải · Space chọn", C_GREY, U(676)); y += U(20);
+	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Q / P = phím mềm trái / phải · Del = quay lại · A = * · G = # · M = về menu · đổi phím: misc/j2me/keys.txt", C_GREY, U(676)); y += U(30);
+	mya_text(c, MYA_LIGHT, U(12), U(22), y, "MYA Java 0.4 · phoneME CVM, MIDPath, TinySoundFont (GPL) · Giao diện MYA Games", C_GREY, U(676));
 #else
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Trong game: W A S D · L = A · K = B · O / I = X / Y · Q / P = L / R · E / U = L2 / R2", C_SOFT, U(676)); y += U(22);
 	mya_text(c, MYA_LIGHT, U(13), U(22), y, "Space = Start · Enter = Select · Z lưu · X tải · chạm “Về menu” để thoát", C_SOFT, U(676)); y += U(34);

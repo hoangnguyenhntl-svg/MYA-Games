@@ -8,4 +8,6 @@
 int  mya_java_run(MyaGame *g);
 const char *mya_java_error(void);
 void mya_java_returned(void);
+/* the guide sheet's key rows for the key table in use ("caps|action"), 0 = none yet */
+const char *const *mya_java_guide_keys(int *n);
 #endif

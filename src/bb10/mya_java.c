@@ -158,6 +158,159 @@ static void game_size(const char *path, int *w, int *h)
 	}
 }
 
+/* ------------------------------------------------------------------ keys
+   Which BlackBerry key is which phone key: misc/j2me/keys.txt (written with the defaults when
+   missing, so it can be edited), or "<game>.keys" next to the jar for one game.
+   A line is "BlackBerry key = phone key":
+     left:  a letter or digit, SPACE, ENTER, DEL
+     right: 0 - 9, *, #, UP, DOWN, LEFT, RIGHT, OK, SOFT1, SOFT2, NONE
+   M (menu) and H (guide) are taken. The Java side gets the phone key as the SDL key it already
+   understands (digits, arrows, Return, F1 / F2, '*', '#'). */
+#define KEYS_PATH LOG_DIR "/keys.txt"
+static int keymap[SDLK_LAST];
+
+static const char kDefaultKeys[] =
+	"# MYA Java - bang phim: phim BlackBerry = phim dien thoai\n"
+	"# Ben trai: chu cai / chu so, SPACE, ENTER, DEL\n"
+	"# Ben phai: 0-9, *, #, UP, DOWN, LEFT, RIGHT, OK, SOFT1 (phim mem trai), SOFT2 (phim mem phai), NONE\n"
+	"# M = ve menu, H = huong dan (khong doi duoc). Rieng mot game: dat file <ten game>.keys canh file .jar\n"
+	/* the owner's layout (2026-12-12) */
+	"W = 1\nE = 2\nR = 3\nS = 4\nD = 5\nF = 6\nX = 7\nC = 8\nV = 9\nZ = 0\nA = *\nG = #\n"
+	"I = UP\nN = DOWN\nJ = LEFT\nL = RIGHT\n"
+	"SPACE = OK\nENTER = OK\n"
+	"Q = SOFT1\nP = SOFT2\nDEL = SOFT2\n";
+
+static int bb_key(const char *s)
+{
+	if (!strcasecmp(s, "SPACE")) return SDLK_SPACE;
+	if (!strcasecmp(s, "ENTER")) return SDLK_RETURN;
+	if (!strcasecmp(s, "DEL") || !strcasecmp(s, "BACKSPACE")) return SDLK_BACKSPACE;
+	if (s[0] && !s[1]) {
+		int ch = (unsigned char)s[0];
+		if (ch >= 'A' && ch <= 'Z') ch += 32;
+		if (ch > 32 && ch < 127) return ch;      /* SDL key codes of printable keys are ASCII */
+	}
+	return 0;
+}
+
+static int phone_key(const char *s)
+{
+	if (s[0] >= '0' && s[0] <= '9' && !s[1]) return SDLK_0 + (s[0] - '0');
+	if (!strcmp(s, "*")) return SDLK_ASTERISK;
+	if (!strcmp(s, "#")) return SDLK_HASH;
+	if (!strcasecmp(s, "UP")) return SDLK_UP;
+	if (!strcasecmp(s, "DOWN")) return SDLK_DOWN;
+	if (!strcasecmp(s, "LEFT")) return SDLK_LEFT;
+	if (!strcasecmp(s, "RIGHT")) return SDLK_RIGHT;
+	if (!strcasecmp(s, "OK") || !strcasecmp(s, "FIRE")) return SDLK_RETURN;
+	if (!strcasecmp(s, "SOFT1")) return SDLK_F1;
+	if (!strcasecmp(s, "SOFT2")) return SDLK_F2;
+	if (!strcasecmp(s, "NONE")) return -1;
+	return 0;
+}
+
+static void keys_parse(const char *text, FILE *lg, const char *what)
+{
+	char line[128];
+	const char *p = text;
+	while (*p) {
+		char l[48], r[48];
+		int n = 0, bk, pk;
+		while (*p && *p != '\n' && n < (int)sizeof(line) - 1) line[n++] = *p++;
+		line[n] = 0;
+		while (*p && *p != '\n') p++;
+		if (*p == '\n') p++;
+		if (line[0] == '#' || sscanf(line, " %40[^= \t\r] = %40[^ \t\r\n]", l, r) != 2) continue;
+		bk = bb_key(l); pk = phone_key(r);
+		if (!bk || !pk || bk == SDLK_m || bk == SDLK_h) { if (lg) fprintf(lg, "[host] %s: line not understood: %s\n", what, line); continue; }
+		keymap[bk] = pk < 0 ? 0 : pk;
+	}
+}
+
+static void keys_file(const char *path, FILE *lg)
+{
+	static char buf[4096];
+	FILE *f = fopen(path, "r");
+	size_t n;
+	if (!f) return;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	keys_parse(buf, lg, path);
+	if (lg) fprintf(lg, "[host] keys from %s\n", path);
+}
+
+static void keys_load(const char *jar, FILE *lg)
+{
+	char own[600];
+	struct stat st;
+	memset(keymap, 0, sizeof keymap);
+	keys_parse(kDefaultKeys, 0, "defaults");
+	/* real arrow / digit / symbol keys always mean themselves */
+	keymap[SDLK_UP] = SDLK_UP; keymap[SDLK_DOWN] = SDLK_DOWN; keymap[SDLK_LEFT] = SDLK_LEFT; keymap[SDLK_RIGHT] = SDLK_RIGHT;
+	keymap[SDLK_ASTERISK] = SDLK_ASTERISK; keymap[SDLK_HASH] = SDLK_HASH;
+	if (stat(KEYS_PATH, &st) != 0) {             /* first run: leave the table where it can be edited */
+		FILE *f = fopen(KEYS_PATH, "w");
+		if (f) { fputs(kDefaultKeys, f); fclose(f); }
+	} else keys_file(KEYS_PATH, lg);
+	snprintf(own, sizeof own, "%s", jar);
+	if (strlen(own) > 4) { strcpy(own + strlen(own) - 4, ".keys"); keys_file(own, lg); }
+}
+
+static const char *cap_name(int k)
+{
+	static char one[8][4];
+	static int slot;
+	if (k == SDLK_SPACE) return "Space";
+	if (k == SDLK_RETURN) return "Enter";
+	if (k == SDLK_BACKSPACE) return "Del";
+	slot = (slot + 1) & 7;
+	one[slot][0] = (char)(k >= 'a' && k <= 'z' ? k - 32 : k); one[slot][1] = 0;
+	return one[slot];
+}
+
+/* the BlackBerry key (first found, letters before others) that gives a phone key, 0 = none */
+static int key_for(int phone)
+{
+	int k;
+	for (k = 'a'; k <= 'z'; k++) if (keymap[k] == phone) return k;
+	for (k = 33; k < 127; k++) if (keymap[k] == phone && (k < 'a' || k > 'z')) return k;
+	if (keymap[SDLK_SPACE] == phone) return SDLK_SPACE;
+	if (keymap[SDLK_RETURN] == phone) return SDLK_RETURN;
+	if (keymap[SDLK_BACKSPACE] == phone) return SDLK_BACKSPACE;
+	return 0;
+}
+
+/* the guide sheet's key rows ("caps|action"), from the table in use; 0 before the first game */
+const char *const *mya_java_guide_keys(int *n)
+{
+	static char rows[8][64];
+	static const char *out[8];
+	static const int digits[] = { SDLK_1, SDLK_2, SDLK_3, SDLK_4, SDLK_5, SDLK_6, SDLK_7, SDLK_8, SDLK_9 };
+	static const int dirs[] = { SDLK_UP, SDLK_LEFT, SDLK_DOWN, SDLK_RIGHT };
+	int c = 0, i, len, any = 0, k;
+	for (i = 0; i < SDLK_LAST; i++) if (keymap[i]) { any = 1; break; }
+	if (!any) return 0;
+#define ROW_BEGIN() (len = 0, rows[c][0] = 0)
+#define ROW_CAP(key) do { k = key_for(key); if (k && len < 40) len += snprintf(rows[c] + len, sizeof(rows[c]) - len, "%s%s", len ? " " : "", cap_name(k)); } while (0)
+#define ROW_END(text) do { if (len) { snprintf(rows[c] + len, sizeof(rows[c]) - len, "|%s", text); out[c] = rows[c]; c++; } } while (0)
+	ROW_BEGIN(); for (i = 0; i < 9; i++) ROW_CAP(digits[i]); ROW_END("Phím số 1 - 9");
+	ROW_BEGIN(); for (i = 0; i < 4; i++) ROW_CAP(dirs[i]); ROW_END("Lên · Trái · Xuống · Phải");
+	ROW_BEGIN(); ROW_CAP(SDLK_RETURN); ROW_END("Chọn");
+	ROW_BEGIN(); ROW_CAP(SDLK_F1); ROW_CAP(SDLK_F2); ROW_END("Phím mềm trái · phải");
+	ROW_BEGIN(); ROW_CAP(SDLK_ASTERISK); ROW_CAP(SDLK_HASH); ROW_CAP(SDLK_0); ROW_END("Phím * · # · 0");
+	snprintf(rows[c], sizeof(rows[c]), "M|Về menu"); out[c] = rows[c]; c++;
+	*n = c;
+	return out;
+}
+
+/* the guide sheet is open: freeze the game process (picture, logic and sound) */
+static pid_t game_pid;
+static void guide_hook(int open)
+{
+	if (game_pid > 0) kill(game_pid, open ? SIGSTOP : SIGCONT);
+}
+
 /* ------------------------------------------------------------------ the shared picture
    data/j2me_fb.bin, mapped by both sides: a 64-byte header, then two w*h ARGB buffers. The Java
    side draws into the buffer that is NOT current, then publishes it by adding 1 to seq. */
@@ -187,7 +340,8 @@ int mya_java_run(MyaGame *g)
 	char cwd[512] = "", old_cwd[512] = "";
 	const char *argv[16];
 	int w, h, i, a = 0, logfd, fbfd, pfd[2] = { -1, -1 }, fd_map[3];
-	int quit = 0, pressed = 0, child_gone = 0;
+	int quit = 0, pressed = 0, child_gone = 0, redraw = 1;
+	Uint32 last_draw = 0;
 	size_t n, fb_size;
 	JavaFb *fb;
 	uint16_t *frame565;
@@ -232,6 +386,7 @@ int mya_java_run(MyaGame *g)
 		setvbuf(lg, NULL, _IONBF, 0);
 		fprintf(lg, "=== MYA Java ===\ntime: %sgame: %s\nscreen: %dx%d\ncwd: %s\n", ctime(&start), g->path, w, h, cwd);
 	}
+	keys_load(g->path, lg);
 
 	n = snprintf(cp, sizeof cp, "%s", CONF_DIR);
 	for (i = 0; kJars[i]; i++) n += snprintf(cp + n, sizeof cp - n, ":%s/dist/%s", MIDP, kJars[i]);
@@ -272,6 +427,8 @@ int mya_java_run(MyaGame *g)
 		return -1;
 	}
 	signal(SIGPIPE, SIG_IGN);
+	game_pid = pid;
+	gba10_guide_hook = guide_hook;
 	SLOG("[java] %s (%dx%d) pid %d", g->path, w, h, (int)pid);
 
 	gba10_panel_set_game(g->path);
@@ -281,6 +438,7 @@ int mya_java_run(MyaGame *g)
 		SDL_Event e;
 		int st;
 		while (SDL_PollEvent(&e)) {
+			redraw = 1;
 			if (e.type == SDL_QUIT) { quit = 2; break; }
 			if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || (e.type == SDL_MOUSEMOTION && pressed)) {
 				int sx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x;
@@ -310,10 +468,10 @@ int mya_java_run(MyaGame *g)
 				SDLKey k = e.key.keysym.sym;
 				if (k == SDLK_m || k == SDLK_ESCAPE) { quit = 1; break; }   /* back to the menu */
 				if (k == SDLK_h) { if (gba10_guide() == SDLK_0) { quit = 1; break; } continue; }
-				send_ev(pfd[1], EV_KEY_DOWN, (int)k, 0, 0);
+				if ((int)k >= 0 && (int)k < SDLK_LAST && keymap[k]) send_ev(pfd[1], EV_KEY_DOWN, keymap[k], 0, 0);
 			} else if (e.type == SDL_KEYUP) {
 				SDLKey k = e.key.keysym.sym;
-				if (k != SDLK_m && k != SDLK_h && k != SDLK_ESCAPE) send_ev(pfd[1], EV_KEY_UP, (int)k, 0, 0);
+				if (k != SDLK_m && k != SDLK_h && k != SDLK_ESCAPE && (int)k >= 0 && (int)k < SDLK_LAST && keymap[k]) send_ev(pfd[1], EV_KEY_UP, keymap[k], 0, 0);
 			}
 		}
 		if (quit) break;
@@ -333,8 +491,11 @@ int mya_java_run(MyaGame *g)
 					frame565[j] = (uint16_t)(((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x001F));
 				}
 				seen = s;
-			} else SDL_Delay(5);
+				redraw = 1;
+			} else SDL_Delay(4);
 		}
+		if (!redraw && SDL_GetTicks() - last_draw < 500) continue;
+		redraw = 0; last_draw = SDL_GetTicks();
 		video_begin_frame();
 		gba10_frame_under();                         /* the in-game frame, under the picture */
 		if (seen) video_draw_core(frame565, w, h, w);
@@ -350,6 +511,8 @@ int mya_java_run(MyaGame *g)
 		for (t = 0; t < 40 && waitpid(pid, &st, WNOHANG) != pid; t++) SDL_Delay(25);
 		if (t == 40) { kill(pid, SIGKILL); waitpid(pid, &st, 0); if (lg) fprintf(lg, "[host] game process killed\n"); }
 	}
+	game_pid = 0;
+	gba10_guide_hook = 0;
 	if (pfd[1] >= 0) close(pfd[1]);
 	if (lg) { fprintf(lg, "[host] back to the menu after %ld s, %u pictures\n", (long)(time(0) - start), (unsigned)seen); fclose(lg); }
 	if (seen) mya_lib_save_thumb(g, frame565, w, h, w);

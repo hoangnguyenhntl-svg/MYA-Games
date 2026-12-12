@@ -27,6 +27,8 @@ public class MyaPlayer extends BasicPlayer {
     private static native void nclose(int h);
 
     private int handle = -1;
+    private byte[] media;       // kept so that deallocate() can free the native player
+    private String mediaExt;
     private int level = 100;
     private boolean muted;
     private Watcher watcher;
@@ -67,25 +69,38 @@ public class MyaPlayer extends BasicPlayer {
         }
         if (data.length == 0)
             throw new MediaException("empty media");
-        String ext = extension(data, data.length);
+        media = data;
+        mediaExt = extension(data, data.length);
+        if (!open())
+            throw new MediaException("cannot play the " + mediaExt + " data");
+    }
+
+    private boolean open() {
+        if (handle >= 0)
+            return true;
+        if (media == null)
+            return false;
         try {
-            handle = nopen(data, data.length, ext);
+            handle = nopen(media, media.length, mediaExt);
         } catch (Throwable t) {
             System.out.println("[mya] sound: native side missing: " + t);
             handle = -1;
         }
-        System.out.println("[mya] sound: player " + handle + " <- " + data.length + " bytes ." + ext);
-        if (handle < 0)
-            throw new MediaException("the media renderer refused the " + ext + " data");
+        System.out.println("[mya] sound: player " + handle + " <- " + media.length + " bytes ." + mediaExt);
+        return handle >= 0;
     }
 
     protected void doPrefetch() throws MediaException {
+        if (!open())
+            throw new MediaException("cannot play the " + mediaExt + " data");
     }
 
     protected boolean doStart() {
-        if (handle < 0)
+        if (!open())
             return false;
-        if (nstart(handle, loopCount == -1 ? 1 : 0) != 0)   // endless loops repeat inside the mixer, without a gap
+        // a piece set to repeat (for ever, or N times: games ask for 1000) repeats inside the
+        // mixer, without the gap of an end-of-media round trip
+        if (nstart(handle, loopCount != 1 ? 1 : 0) != 0)
             return false;
         nvolume(handle, muted ? 0 : level);
         if (watcher != null)
@@ -105,9 +120,18 @@ public class MyaPlayer extends BasicPlayer {
     }
 
     protected void doDeallocate() {
+        if (watcher != null) {
+            watcher.running = false;
+            watcher = null;
+        }
+        if (handle >= 0) {
+            nclose(handle);
+            handle = -1;
+        }
     }
 
     protected void doClose() {
+        media = null;
         if (watcher != null) {
             watcher.running = false;
             watcher = null;

@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sched.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/strm.h>
 #include <mm/renderer.h>
@@ -160,8 +162,35 @@ static void mix_pcm(snd_t *s, int16_t *out, int frames) {
     s->pos_ms = (int) ((s->pcm_pos >> 32) * 1000 / (s->pcm_rate ? s->pcm_rate : 1));
 }
 
+static int64_t cb_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+/* how the audio thread is doing (0.4.0: music stuttered): callbacks, late ones, time spent */
+static int st_calls, st_late, st_max_gap_ms, st_report;
+static int64_t st_last, st_work_us;
+
 static void audio_cb(void *user, Uint8 *stream, int len) {
     int i, frames = len / 4;
+    int64_t t0 = cb_now();
+    static int prio_set;
+    if (!prio_set) {            /* the game's Java threads are busy: sound goes first */
+        struct sched_param sp;
+        int pol;
+        prio_set = 1;
+        if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
+            sp.sched_priority += 2;
+            pthread_setschedparam(pthread_self(), pol, &sp);
+        }
+    }
+    if (st_last) {
+        int gap = (int) ((t0 - st_last) / 1000), period = frames * 1000 / RATE;
+        if (gap > st_max_gap_ms) st_max_gap_ms = gap;
+        if (gap > period * 2) st_late++;
+    }
+    st_last = t0;
     memset(stream, 0, len);
     pthread_mutex_lock(&lock);
     for (i = 0; i < MAX_SND; i++) {
@@ -171,6 +200,8 @@ static void audio_cb(void *user, Uint8 *stream, int len) {
         else if (s->kind == K_PCM) mix_pcm(s, (int16_t *) stream, frames);
     }
     pthread_mutex_unlock(&lock);
+    st_work_us += cb_now() - t0;
+    if (++st_calls >= 256) st_report = 1;
 }
 
 /* called with the lock held */
@@ -187,7 +218,7 @@ static int open_audio(void) {
     want.freq = RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    want.samples = 1024;
+    want.samples = 2048;       /* 93 ms: fewer gaps when the game hogs the processor */
     want.callback = audio_cb;
     if (SDL_OpenAudio(&want, NULL) < 0) {       /* NULL: SDL converts to exactly this format */
         printf("[mya] sound: SDL_OpenAudio failed: %s\n", SDL_GetError());
@@ -217,7 +248,7 @@ static int open_midi(snd_t *s, const unsigned char *d, int len) {
     if (!s->first) { printf("[mya] sound: not a readable MIDI file\n"); return 0; }
     s->synth = tsf_copy(font);
     if (!s->synth) { tml_free(s->first); s->first = NULL; return 0; }
-    tsf_set_output(s->synth, TSF_STEREO_INTERLEAVED, RATE, -4.0f);
+    tsf_set_output(s->synth, TSF_STEREO_INTERLEAVED, RATE, -7.0f);   /* headroom: dense pieces clipped */
     tsf_set_max_voices(s->synth, 48);                      /* allocated now, not in the callback */
     tsf_channel_set_bank_preset(s->synth, 9, 128, 0);     /* channel 10 = drums */
     s->msg = s->first;
@@ -469,6 +500,11 @@ JNIEXPORT jint JNICALL
 Java_org_thenesis_midpath_mmedia_MyaPlayer_nended(JNIEnv *env, jclass cls, jint h)
 {
     int r = 0;
+    if (st_report) {
+        printf("[mya] sound: %d callbacks, %d late, longest gap %d ms, mixing %d us each\n", st_calls, st_late, st_max_gap_ms, st_calls ? (int) (st_work_us / st_calls) : 0);
+        fflush(stdout);
+        st_calls = st_late = st_max_gap_ms = 0; st_work_us = 0; st_report = 0;
+    }
     pthread_mutex_lock(&lock);
     snd_t *s = get(h);
     if (s) {

@@ -29,10 +29,12 @@ typedef struct {
    data folder (misc/j2me), no system tabs */
 #ifdef MYA_JAVA_ONLY
 #define MYA_DATA "j2me"
+#define MYA_APP_NAME "MYA Java"
 #define MYA_TABS 1
 #define MYA_SYS_SHOWN(s) ((s) == SYS_JAVA)
 #else
 #define MYA_DATA "gbaemu"
+#define MYA_APP_NAME "MYA Games"
 #define MYA_TABS (SYS_COUNT + 1)
 #define MYA_SYS_SHOWN(s) 1
 #endif

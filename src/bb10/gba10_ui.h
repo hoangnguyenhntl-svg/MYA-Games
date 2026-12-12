@@ -15,6 +15,7 @@ int  gba10_panel_tap(int screen_x, int screen_y);   /* returns SDLK_0 / SDLK_z /
    the running game's picture size (cores: base geometry) */
 void gba10_frame_under(void);
 int  gba10_guide(void);
+extern void (*gba10_guide_hook)(int open);   /* called when the guide opens (1) and closes (0) */
 void gba10_panel_game_size(int w, int h);
 
 #endif
