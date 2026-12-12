@@ -101,9 +101,13 @@ EDITS = [
      "#ifndef __linux__\n#include <sys/filio.h>",
      "#ifdef __QNX__\n#include <sys/ioctl.h>\n#elif !defined(__linux__)\n#include <sys/filio.h>"),
 
-    # --- Step 1: leave java.net natives out (Linux/Solaris-only code; J2ME
-    # games rarely use sockets). Natives are looked up lazily, so using
-    # java.net gives UnsatisfiedLinkError instead of a link failure. ---
+    # QNX declares gethostname() in <unistd.h> with a size_t length.
+    ("src/linux/native/java/net/Inet4AddressImpl_md.c",
+     "#ifndef __GLIBC__\n/* gethostname() is in libc.so",
+     "#if !defined(__GLIBC__) && !defined(__QNX__)\n/* gethostname() is in libc.so"),
+    # --- java.net: IPv4 TCP sockets and name lookup are built (online games need them).
+    # Left out: IPv6, NetworkInterface, datagram sockets - their natives are looked up
+    # lazily, so using them gives UnsatisfiedLinkError instead of a link failure. ---
     # Keep the portable share/ InetAddress natives (JCC links them directly);
     # the QNX build reports no IPv6, so net_util_md.c is not needed.
     ("src/share/native/java/net/net_util.c",
@@ -113,7 +117,7 @@ EDITS = [
      "\tInet4AddressImpl_md.o \\\n\tInet6AddressImpl_md.o \\\n"
      "\tInetAddressImplFactory.o \\\n\tNetworkInterface.o \\\n"
      "\ttimezone_md.o \\\n\tPlainDatagramSocketImpl_md.o \\\n\tnet_util_md.o",
-     "\tInetAddressImplFactory.o \\\n\ttimezone_md.o"),
+     "\tInet4AddressImpl_md.o \\\n\tInetAddressImplFactory.o \\\n\ttimezone_md.o \\\n\tnet_util_md.o"),
     # --- Device run 0.1.0 died with SIGSEGV (ACCERR) before any output. ---
     # BB10 refuses writable+executable anonymous memory; no JIT, so drop EXEC.
     ("src/linux/javavm/runtime/memory_md.c",
@@ -185,9 +189,6 @@ EDITS = [
     ("src/linux/javavm/runtime/globals_md.c",
      "    sigignore(SIGFPE);\n",
      "    signal(SIGFPE, SIG_IGN);\n"),
-    ("build/linux/defs_foundation.mk",
-     "\tSocketInputStream_md.o \\\n\tSocketOutputStream_md.o \\\n\tPlainSocketImpl_md.o \\\n",
-     ""),
 
     # QNX: has stat64 semantics in plain stat; use the Linux branches.
     ("src/linux/native/java/io/UnixFileSystem_md.c",
