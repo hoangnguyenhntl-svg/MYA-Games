@@ -121,6 +121,8 @@ grep -q "KEYCODE_SELECT = -5" "$OBJ/patchsrc/com/sun/midp/configurator/Constants
 perl -0pi -e 's/(\t\telse if \(keyCode == Constants\.KEYCODE_UP\)\s*\n\s*return Canvas\.UP;\s*\n)(\s*else\s*\n\s*return -1;)/$1\t\telse if (keyCode == Canvas.KEY_NUM2)\n\t\t\treturn Canvas.UP;\n\t\telse if (keyCode == Canvas.KEY_NUM8)\n\t\t\treturn Canvas.DOWN;\n\t\telse if (keyCode == Canvas.KEY_NUM4)\n\t\t\treturn Canvas.LEFT;\n\t\telse if (keyCode == Canvas.KEY_NUM6)\n\t\t\treturn Canvas.RIGHT;\n\t\telse if (keyCode == Canvas.KEY_NUM5)\n\t\t\treturn Canvas.FIRE;\n$2/' \
     "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java"
 grep -q "KEY_NUM5" "$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java" || { echo "ERROR: number pad patch did not apply"; exit 1; }
+GEM="$OBJ/patchsrc/org/thenesis/midpath/ui/toolkit/virtual/GenericEventMapper.java"
+perl "$J2ME/midp/patch/gameaction.pl" < "$GEM" > "$GEM.new" && mv "$GEM.new" "$GEM"
 # Speed: MIDPath fills rectangles and draws RGB arrays with per-pixel Java loops, which our
 # interpreter-only CVM runs slowly. Route both to the C loops in MyaBlit (images: see our
 # VirtualImage.java).
